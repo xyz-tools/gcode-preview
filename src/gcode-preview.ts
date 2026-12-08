@@ -186,8 +186,13 @@ export class GCodePreview {
     gcode: string | string[] | ReadableStream,
     options: { render?: boolean } = { render: true }
   ): Promise<void> {
+    // the job this call feeds; clear() swaps in a replacement
+    const job = this.job;
     if (gcode instanceof ReadableStream) {
       await this.readStream(gcode, { render: options.render });
+      // clear() ran mid-stream: the replacement job belongs to another caller,
+      // so don't warn about or render it on behalf of this superseded load
+      if (this.job !== job) return;
     } else {
       const { commands, metadata } = this.parser.parseGCode(gcode);
       this.job.metadata = metadata;
