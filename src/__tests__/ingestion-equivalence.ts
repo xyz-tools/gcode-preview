@@ -57,8 +57,8 @@ vi.mock('three', async (importOriginal) => {
 
 type Ingest = (preview: GCodePreview, gcode: string) => Promise<void>;
 
-/** Wraps pre-cut string chunks in a ReadableStream, delivered in order. */
-const makeStream = (chunks: string[]) =>
+/** Wraps pre-cut chunks, of text or of bytes, in a ReadableStream, delivered in order. */
+const makeStream = (chunks: (string | Uint8Array)[]) =>
   new ReadableStream({
     start(controller) {
       chunks.forEach((chunk) => controller.enqueue(chunk));
@@ -80,6 +80,26 @@ const streamIngest =
   (size: number): Ingest =>
   async (preview, gcode) => {
     await preview.processGCodeStream(makeStream(chunksOf(gcode, size)), { render: false });
+  };
+
+/** Cuts the UTF-8 bytes of the input into fixed-size chunks, in order. */
+const byteChunksOf = (gcode: string, size: number): Uint8Array[] => {
+  const bytes = new TextEncoder().encode(gcode);
+  const chunks: Uint8Array[] = [];
+  for (let i = 0; i < bytes.length; i += size) {
+    chunks.push(bytes.subarray(i, i + size));
+  }
+  return chunks;
+};
+
+/**
+ * Streams the gcode as bytes, the way `response.body` and `file.stream()`
+ * deliver it, with no TextDecoderStream in between.
+ */
+const byteStreamIngest =
+  (size: number): Ingest =>
+  async (preview, gcode) => {
+    await preview.processGCodeStream(makeStream(byteChunksOf(gcode, size)), { render: false });
   };
 
 // 856 base64 chars of a 16x16 PNG, same fixture as parse-thumbnail.ts. Copied
@@ -106,7 +126,20 @@ const MODES: [name: string, ingest: Ingest][] = [
   ['stream chunk=1', streamIngest(1)],
   ['stream chunk=7', streamIngest(7)],
   // 64k delivers the whole file in a single chunk (65536 > every fixture here)
-  ['stream chunk=64k', streamIngest(64 * 1024)]
+  ['stream chunk=64k', streamIngest(64 * 1024)],
+  // Bytes instead of text (#506). One byte per chunk cuts every multi-byte
+  // character in half, which only decodes if the bytes are held across chunks.
+  ['byte stream chunk=1', byteStreamIngest(1)],
+  ['byte stream chunk=7', byteStreamIngest(7)],
+  ['byte stream chunk=64k', byteStreamIngest(64 * 1024)],
+  [
+    // the README's streaming snippet, with a Response standing in for fetch()
+    'a fetch response body',
+    async (preview, gcode) => {
+      const response = new Response(gcode);
+      await preview.processGCodeStream(response.body, { render: false });
+    }
+  ]
 ];
 
 function createPreview(): GCodePreview {
@@ -284,6 +317,30 @@ describe.each(MODES)('ingestion via %s', (_name, ingest) => {
     expect(preview.job.state.x).toEqual(20);
     expect(preview.job.state.y).toEqual(20);
     expect(preview.job.state.z).toEqual(0.5);
+  });
+
+  test('non-ASCII comments survive, and do not disturb the moves around them', async () => {
+    // Slicers write settings and object names into comments as UTF-8. '°' and
+    // 'é' are two bytes each and '温' is three, so the byte modes cut inside
+    // every one of them at chunk=1, and inside some at chunk=7.
+    const comment = '; température 200°C, 温度, pièce n° 2';
+    const gcode = ['G28', 'M83', comment, 'G0 X10 Y10 Z0.2', 'G1 X20 Y10 E1 ; première ligne', 'G1 X20 Y20 E1'].join(
+      '\n'
+    );
+    const parsedComments: (string | undefined)[] = [];
+    const parser = preview.parser;
+    const original = parser.parseGCode.bind(parser);
+    parser.parseGCode = (input) => {
+      const result = original(input);
+      parsedComments.push(...result.commands.map((command) => command.comment));
+      return result;
+    };
+
+    await ingest(preview, gcode);
+
+    expect(parsedComments.filter((text) => text !== undefined)).toEqual([comment.slice(2), 'première ligne']);
+    expect(preview.job.paths.length).toEqual(2);
+    expect(preview.job.paths[1].vertices).toEqual([10, 10, 0.2, 20, 10, 0.2, 20, 20, 0.2]);
   });
 
   test('an embedded multi-line thumbnail parses identically', async () => {

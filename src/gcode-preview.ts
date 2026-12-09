@@ -3,6 +3,7 @@ import { GCodeCommand, Parser } from './parser/gcode-parser';
 import { Interpreter } from './interpreter';
 import { Job } from './job';
 import { makeDroppable } from './extra/dom-utils';
+import { StreamTextDecoder } from './helpers/stream-text';
 import { splitChunk } from './helpers/split-chunk';
 
 /** While streaming, how often (at most) the paths parsed so far are drawn. */
@@ -181,6 +182,10 @@ export class GCodePreview {
    * @param options - Options for rendering: { render: boolean }
    * @remarks
    * Parses the G-code, executes commands, and renders the paths if `render` is true.
+   *
+   * A `ReadableStream` may carry text or bytes. Bytes are decoded as UTF-8, so
+   * `(await fetch(url)).body` and `file.stream()` can be passed as they are;
+   * piping them through a `TextDecoderStream` first works too.
    */
   async processGCodeStream(
     gcode: string | string[] | ReadableStream,
@@ -205,8 +210,17 @@ export class GCodePreview {
     }
   }
 
+  /**
+   * Reads a stream of G-code to its end, folding it into the job as it arrives
+   * @param stream - Stream of text chunks, or of bytes to decode as UTF-8
+   * @param options - Options for rendering: { render: boolean }
+   * @remarks
+   * Fires {@link onStreamEnd} once the stream has been read to the end. Use
+   * {@link processGCodeStream} to also get the final render.
+   */
   async readStream(stream: ReadableStream, options: { render?: boolean } = {}): Promise<void> {
     const reader = stream.getReader();
+    const decoder = new StreamTextDecoder();
     // the job this stream feeds; clear() swaps in a replacement
     const job = this.job;
     let result;
@@ -222,16 +236,17 @@ export class GCodePreview {
         await reader.cancel();
         return;
       }
-      const length = result.value?.length ?? 0;
-      if (length === 0) {
-        // TextDecoderStream can legitimately emit an empty chunk (e.g. one
-        // holding only a partial multi-byte sequence). Skip it and keep
+      const text = decoder.decode(result.value);
+      if (text === '') {
+        // A chunk can legitimately carry no text: a TextDecoderStream emits ''
+        // for one holding only part of a multi-byte character, and our own
+        // decoder holds such bytes back the same way. Skip it and keep
         // reading; the loop only ends when the stream reports done.
         continue;
       }
-      console.debug('reading from stream', Math.floor(length / 1024), 'kB');
-      size += length;
-      const split = splitChunk(tail, result.value);
+      console.debug('reading from stream', Math.floor(text.length / 1024), 'kB');
+      size += text.length;
+      const split = splitChunk(tail, text);
       tail = split.tail;
 
       // Chunks complete nothing often: bytes arrive without a newline, or
@@ -260,6 +275,10 @@ export class GCodePreview {
         lastDrawnAt = performance.now();
       }
     } while (!result.done);
+
+    // bytes of a character the stream ended in the middle of belong to the
+    // last line too
+    tail += decoder.flush();
 
     // flush the leftover tail: a file whose last line has no trailing newline
     // still needs that final command parsed and executed
