@@ -48,7 +48,7 @@ export type SceneManagerOptions = {
   initialCameraPosition?: number[];
   /** Color for the last segment of each path */
   lastSegmentColor?: ColorRepresentation;
-  /** Width of rendered lines */
+  /** Width of rendered lines (default 1) */
   lineWidth?: number;
   /**
    * Height of extruded lines, for points whose height the slicer metadata did
@@ -444,8 +444,8 @@ export class SceneManager {
   get lineWidth(): number {
     return this.objectsManager.lineWidth;
   }
-  set lineWidth(value: number) {
-    this.objectsManager.setLineWidth(value);
+  set lineWidth(value: number | undefined) {
+    this.objectsManager.setLineWidth(value ?? DEFAULT_LINE_WIDTH);
   }
 
   get lineHeight(): number | undefined {

@@ -736,6 +736,18 @@ describe('SceneManager properties', () => {
     });
   });
 
+  describe('dimensions cleared with undefined', () => {
+    test('lineWidth returns to the default it has when the option is never passed', () => {
+      const neverPassed = sceneManager.lineWidth;
+      sceneManager.lineWidth = 3;
+
+      sceneManager.lineWidth = undefined;
+
+      expect(sceneManager.lineWidth).toBe(neverPassed);
+      expect(sceneManager.lineWidth).toBe(1);
+    });
+  });
+
   describe('layer range', () => {
     test('startLayer clamps out-of-range values to undefined', () => {
       sceneManager.startLayer = 9999;

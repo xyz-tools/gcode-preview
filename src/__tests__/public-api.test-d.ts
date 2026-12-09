@@ -185,6 +185,8 @@ describe('public API types', () => {
         sm.boundingBoxColor = 'red';
         sm.buildVolume = { x: 200, y: 200, z: 200, smallGrid: undefined };
         sm.lineWidth = 2;
+        // undefined resets to the default; it always reads back as a number
+        sm.lineWidth = undefined;
         sm.lineHeight = 0.2;
         sm.extrusionWidth = 0.4;
         sm.startLayer = 1;
