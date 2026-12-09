@@ -261,6 +261,63 @@ describe('ObjectsManager', () => {
         expect(positions).toEqual(new Float32Array([1, 1.9, 2.8, 4, 4.9, 5.8]));
       });
 
+      test('the global line height wins over a height the path derived from the moves', () => {
+        const manager = new ObjectsManager(new Scene(), 0.4, 0.4);
+        const path = new Path(PathType.Extrusion, 0.6, 0.2, 0, true, true);
+        path.addPoint(1, 2, 3);
+        path.addPoint(4, 5, 6);
+
+        manager.renderExtrusionLines([path], new Color(0x00ff00));
+
+        // z drops by half the global 0.4, not the derived 0.2
+        const positions = positionsOf(manager.extrusionsGroup.children[0] as LineSegments2);
+        expect(positions).toEqual(new Float32Array([1, 1.9, 2.8, 4, 4.9, 5.8]));
+      });
+
+      test('a derived height applies while no global line height is set', () => {
+        const manager = new ObjectsManager(new Scene(), 0.4);
+        const path = new Path(PathType.Extrusion, 0.6, 0.4, 0, true, true);
+        path.addPoint(1, 2, 3);
+        path.addPoint(4, 5, 6);
+
+        manager.renderExtrusionLines([path], new Color(0x00ff00));
+
+        // z drops by half the derived 0.4, not the built-in 0.2
+        const positions = positionsOf(manager.extrusionsGroup.children[0] as LineSegments2);
+        expect(positions).toEqual(new Float32Array([1, 1.9, 2.8, 4, 4.9, 5.8]));
+      });
+
+      /** Two derived points at height 0.2, then one the slicer announced at 0.6 */
+      const mixedOriginPath = () => {
+        const path = new Path(PathType.Extrusion, 0.6, 0.2, 0, true, true);
+        path.addPoint(1, 2, 3);
+        path.addPoint(4, 5, 6);
+        path.updateDimensions(0.6, 0.6);
+        path.addPoint(7, 8, 9);
+        return path;
+      };
+
+      test('the global line height ranks per point: over derived heights, under announced ones', () => {
+        const manager = new ObjectsManager(new Scene(), 0.4, 0.4);
+
+        manager.renderExtrusionLines([mixedOriginPath()], new Color(0x00ff00));
+
+        // the derived points take the global 0.4, the announced one keeps its 0.6
+        const positions = positionsOf(manager.extrusionsGroup.children[0] as LineSegments2);
+        expect(positions).toEqual(new Float32Array([1, 1.9, 2.8, 4, 4.9, 5.8, 4, 4.9, 5.8, 7, 7.9, 8.7]));
+      });
+
+      test('clearing the global line height brings the derived heights back per point', () => {
+        const manager = new ObjectsManager(new Scene(), 0.4, 0.4);
+        manager.setLineHeight(undefined);
+
+        manager.renderExtrusionLines([mixedOriginPath()], new Color(0x00ff00));
+
+        // the derived points are back at their own 0.2, the announced one is untouched
+        const positions = positionsOf(manager.extrusionsGroup.children[0] as LineSegments2);
+        expect(positions).toEqual(new Float32Array([1, 1.9, 2.9, 4, 4.9, 5.9, 4, 4.9, 5.9, 7, 7.9, 8.7]));
+      });
+
       test('the built-in default height applies when neither the path nor a global is set', () => {
         const manager = new ObjectsManager(new Scene(), 0.4);
         const path = new Path(PathType.Extrusion, undefined, undefined, 0);

@@ -640,9 +640,9 @@ export class ObjectsManager {
    * Lines need to be offset: the gcode specifies the nozzle height, which is the
    * top of the extrusion. The line has no constant height in world coords, so it
    * is drawn at the horizontal midplane of the extrusion layer — otherwise the
-   * clipping plane cuts it. The height resolves per point: the path's own value
-   * (from slicer metadata) wins, then the global lineHeight, then the built-in
-   * default. Paths with a single height (the vast majority) hoist the offset
+   * clipping plane cuts it. The height resolves per point, as
+   * `Path.resolveLineHeightAt` ranks it: announced by the slicer, then the
+   * global lineHeight, then derived from the moves, then the built-in default. Paths with a single height (the vast majority) hoist the offset
    * out of the vertex loop.
    */
   private packLineVertices(paths: Path[]): Float32Array {
@@ -658,8 +658,8 @@ export class ObjectsManager {
       const vertices = path.vertices;
       if (path.hasVaryingDimensions) {
         for (let i = 0; i < vertices.length - 3; i += 3) {
-          const startOffset = -(path.lineHeightAt(i / 3) ?? this.lineHeight ?? Path.DEFAULT_LINE_HEIGHT) / 2;
-          const endOffset = -(path.lineHeightAt(i / 3 + 1) ?? this.lineHeight ?? Path.DEFAULT_LINE_HEIGHT) / 2;
+          const startOffset = -path.resolveLineHeightAt(i / 3, this.lineHeight) / 2;
+          const endOffset = -path.resolveLineHeightAt(i / 3 + 1, this.lineHeight) / 2;
           positions[next++] = vertices[i];
           positions[next++] = vertices[i + 1] - 0.1;
           positions[next++] = vertices[i + 2] + startOffset;
@@ -669,7 +669,7 @@ export class ObjectsManager {
         }
         continue;
       }
-      const offset = -(path.lineHeight ?? this.lineHeight ?? Path.DEFAULT_LINE_HEIGHT) / 2;
+      const offset = -path.resolveLineHeightAt(0, this.lineHeight) / 2;
       for (let i = 0; i < vertices.length - 3; i += 3) {
         positions[next++] = vertices[i];
         positions[next++] = vertices[i + 1] - 0.1;
