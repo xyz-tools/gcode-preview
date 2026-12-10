@@ -14,6 +14,9 @@ Other things that are always helpful:
 
 ## Development setup
 
+Use Node 24 (the exact version is pinned in `.nvmrc` and shared by CI, demo
+builds, and publishing). With nvm installed, run `nvm install && nvm use` first.
+
 Run the dev setup:
 
 ```sh
@@ -103,11 +106,12 @@ Run the full check suite:
 - `npm run typeCheck` for typescript typings
 - `npm run lint` for code style and formatting
 - `npm run build` for a production build
+- `npm run test:packaging` to pack/install a clean consumer and check exports, shared chunks, and TypeScript resolution
 - or most of it together: `npm run check` (test + typeCheck + lint — note it does **not** run `build` or coverage)
 
 To auto-fix simple issues: `npm run lint:fix` or `npm run prettier:fix`.
 
-CI runs `build`, `test:coverage`, `typeCheck` and `lint` on Ubuntu with Node 22.
+CI runs `build`, `test:coverage`, `typeCheck` and `lint` on Ubuntu with Node 24 from `.nvmrc`.
 Note that CI uses `npm run test:coverage`, not `npm run test`: **every file under
 `src/` must be at 100% statement/branch/function/line coverage** (see
 `vitest.config.mts`), so run it locally before pushing.
@@ -172,6 +176,14 @@ one-off warning, callback or `console.log` alongside a fix.
 Changes in this area want a test that feeds the malformed snippet through the
 pipeline and asserts what _did_ render, not just that nothing threw.
 
+## Decisions
+
+Changes with hard impact, ones that rule something out or are costly to
+reverse, need a short decision record in [`docs/decisions/`](docs/decisions/).
+These are typically made by the maintainers, so raise the change in an issue
+or the PR first; you're welcome to draft the record. See
+[0000](docs/decisions/0000-record-decisions.md) for what counts.
+
 ## Review standards
 
 Every change, **intended or not**, must be:
@@ -196,6 +208,15 @@ General test expectations:
 - Runtime tests live in `src/__tests__/`, mirroring the `src/` layout, as plain
   `.ts` files (e.g. `src/__tests__/interpreter.ts`) — they are **not** named
   `*.test.ts`, and files named that way won't be picked up.
+- Mirroring the layout means **one test file per module**, named after the module
+  it covers. Don't add a test file named after a feature, a bug or a PR
+  (`filament-consumption.ts`, `fix-inch-units.ts`): put the unit tests next to
+  the class under test (`src/__tests__/job-stats.ts`) and the end-to-end coverage
+  in the test file of the command or entry point that drives it
+  (`src/__tests__/interpreter/commands/linear-move.ts`), grouped in a `describe`
+  block that names the behavior. The exceptions are the few cross-cutting
+  harnesses that already exist and say so in a header comment, such as
+  `src/__tests__/ingestion-equivalence.ts`.
 - `src/__tests__/**/*.test-d.ts` files are compile-time type assertions; they run
   in the typecheck pass, not as runtime tests.
 - Tests should exercise dispatch through `Interpreter.execute()` whenever the

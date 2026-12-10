@@ -67,7 +67,7 @@ export class ObjectsManager {
    * is unset too.
    */
   extrusionWidth?: number;
-  renderTubes = false;
+  renderTubes = true;
 
   /**
    * Whether extrusion lines get a per-layer brightness gradient baked into their vertex colors.
@@ -270,8 +270,8 @@ export class ObjectsManager {
    * (a file streaming in) makes a new one. Visibility tracks whether a color is set.
    */
   updateBoundingBox(boundingBox: BoundingBox) {
-    if (!boundingBox.isValid) return;
-    const size = boundingBox.size;
+    const { size, corners } = boundingBox;
+    if (!size || !corners) return;
 
     const stale =
       this.boundingBoxSize &&
@@ -279,9 +279,10 @@ export class ObjectsManager {
     if (stale) this.disposeBoundingBox();
 
     if (!this.boundingBoxMesh) {
-      const mesh = new LineBox(size.x, size.z, size.y, this.boundingBoxColor, false);
+      // LineBox needs a color up front; the mesh stays hidden until one is set
+      const mesh = new LineBox(size.x, size.z, size.y, this.boundingBoxColor ?? 0xffffff, false);
       mesh.name = 'bounding-box';
-      const min = boundingBox.corners.min.toVector3();
+      const min = corners.min.toVector3();
       mesh.position.set(min.x, min.y, min.z);
 
       this.boundingBoxMesh = mesh;
@@ -639,9 +640,10 @@ export class ObjectsManager {
    * Lines need to be offset: the gcode specifies the nozzle height, which is the
    * top of the extrusion. The line has no constant height in world coords, so it
    * is drawn at the horizontal midplane of the extrusion layer — otherwise the
-   * clipping plane cuts it. The height resolves per path: the path's own value
+   * clipping plane cuts it. The height resolves per point: the path's own value
    * (from slicer metadata) wins, then the global lineHeight, then the built-in
-   * default.
+   * default. Paths with a single height (the vast majority) hoist the offset
+   * out of the vertex loop.
    */
   private packLineVertices(paths: Path[]): Float32Array {
     let segments = 0;
@@ -653,8 +655,21 @@ export class ObjectsManager {
     let next = 0;
 
     for (const path of paths) {
-      const offset = -(path.lineHeight ?? this.lineHeight ?? Path.DEFAULT_LINE_HEIGHT) / 2;
       const vertices = path.vertices;
+      if (path.hasVaryingDimensions) {
+        for (let i = 0; i < vertices.length - 3; i += 3) {
+          const startOffset = -(path.lineHeightAt(i / 3) ?? this.lineHeight ?? Path.DEFAULT_LINE_HEIGHT) / 2;
+          const endOffset = -(path.lineHeightAt(i / 3 + 1) ?? this.lineHeight ?? Path.DEFAULT_LINE_HEIGHT) / 2;
+          positions[next++] = vertices[i];
+          positions[next++] = vertices[i + 1] - 0.1;
+          positions[next++] = vertices[i + 2] + startOffset;
+          positions[next++] = vertices[i + 3];
+          positions[next++] = vertices[i + 4] - 0.1;
+          positions[next++] = vertices[i + 5] + endOffset;
+        }
+        continue;
+      }
+      const offset = -(path.lineHeight ?? this.lineHeight ?? Path.DEFAULT_LINE_HEIGHT) / 2;
       for (let i = 0; i < vertices.length - 3; i += 3) {
         positions[next++] = vertices[i];
         positions[next++] = vertices[i + 1] - 0.1;

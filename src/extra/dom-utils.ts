@@ -37,7 +37,11 @@ export function makeDroppable(previewInstance: GCodePreview): void {
  * @emits update - Custom event with file metadata when file ends
  */
 async function readFile(preview: GCodePreview, file: File): Promise<void> {
+  const job = preview.job;
   await preview.processGCodeStream(file.stream().pipeThrough(new TextDecoderStream()));
+  // clear() replaced the job while this file was streaming: it was superseded,
+  // so don't report the replacement's partial counts under this file's name
+  if (preview.job !== job) return;
   // preview.processGCode ( await file.text() )
   preview.sceneManager.endLayer = preview.job.layers.length;
 

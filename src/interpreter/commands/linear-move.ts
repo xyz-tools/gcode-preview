@@ -1,3 +1,4 @@
+import { toMillimeters } from '../../units';
 import { PathType } from '../../path';
 import type { CommandHandler } from '../../interpreter';
 
@@ -11,14 +12,19 @@ import type { CommandHandler } from '../../interpreter';
  * G0 is for rapid moves (non-extrusion), G1 is for linear moves (with optional extrusion).
  */
 export const linearMove: CommandHandler = (command, job) => {
-  const { x, y, z, e, f } = command.params;
   const { state } = job;
+  const { units } = state;
+  const x = toMillimeters(command.params.x, units);
+  const y = toMillimeters(command.params.y, units);
+  const z = toMillimeters(command.params.z, units);
+  const e = toMillimeters(command.params.e, units);
+  const f = command.params.f;
 
   // discard zero length moves
   if (x === undefined && y === undefined && z === undefined) {
-    if (e > 0) {
+    if (e !== undefined && e > 0) {
       job.stats.retractions++;
-    } else if (e < 0) {
+    } else if (e !== undefined && e < 0) {
       job.stats.deretractions++;
     } else if (f !== undefined) {
       job.stats.feedrateChanges++;
@@ -29,7 +35,8 @@ export const linearMove: CommandHandler = (command, job) => {
     // still account the E parameter: in absolute mode a retract/prime pair
     // moves the extruder position, and losing it here would misattribute the
     // difference to the next extruding move
-    state.applyExtrusion(e);
+    const extruded = state.applyExtrusion(e);
+    job.stats.recordExtrusion(extruded);
     return;
   }
 
@@ -48,11 +55,13 @@ export const linearMove: CommandHandler = (command, job) => {
   // see also https://github.com/xyz-tools/gcode-preview/issues/179
   const extruded = state.applyExtrusion(e);
   const pathType = extruded > 0 ? PathType.Extrusion : PathType.Travel;
+  if (pathType === PathType.Extrusion && job.derivesAnything) {
+    // may change the dimensions, which continuePath folds into the path
+    job.deriveMoveDimensions({ x: targetX, y: targetY, z: targetZ }, extruded);
+  }
   const currentPath = job.continuePath(pathType);
 
-  if (extruded > 0) {
-    job.stats.extrusionDistance += extruded;
-  }
+  job.stats.recordExtrusion(extruded);
 
   state.x = targetX;
   state.y = targetY;

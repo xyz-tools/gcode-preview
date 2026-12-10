@@ -6,13 +6,13 @@ import { Units } from './units';
  * Tracks the current position, extrusion state, active tool, and units
  */
 export class State {
-  /** Current X position, or `undefined` until the axis is homed (G28) */
+  /** Current X position in millimeters, or `undefined` until the axis is homed (G28) */
   x: number | undefined = undefined;
-  /** Current Y position, or `undefined` until the axis is homed (G28) */
+  /** Current Y position in millimeters, or `undefined` until the axis is homed (G28) */
   y: number | undefined = undefined;
-  /** Current Z position, or `undefined` until the axis is homed (G28) */
+  /** Current Z position in millimeters, or `undefined` until the axis is homed (G28) */
   z: number | undefined = undefined;
-  /** Current extruder position, tracked by `applyExtrusion` and reset by G92 */
+  /** Current extruder position in millimeters, tracked by `applyExtrusion` and reset by G92 */
   e = 0;
   /**
    * Whether E parameters are relative distances (M83) rather than absolute
@@ -41,23 +41,23 @@ export class State {
   /** Currently active tool */
   tool = 0;
   /**
-   * Width of extruded material, in millimeters, for paths created from here
-   * on, or `undefined` until slicer metadata announces one.
+   * Width of extruded material, in millimeters, as announced by the slicer,
+   * or `undefined` while no comment has announced one.
    * @remarks
    * Fed by `;WIDTH:` comments (PrusaSlicer family) via the slicer metadata
-   * pipeline (see `Job.beginCommand`). Paths created while this is
-   * `undefined` carry no width of their own and fall back at render time to
-   * the global setting, then to the built-in 0.6.
+   * pipeline (see `Job.beginCommand`). An announced width outranks both the
+   * one the caller supplied and the one derived from the moves: the slicer
+   * states what it asked the printer for, while the derivation infers it.
+   * The Job resolves that order when it starts a path.
    */
   extrusionWidth: number | undefined = undefined;
   /**
-   * Height of the extruded line, in millimeters, for paths created from here
-   * on, or `undefined` until slicer metadata announces one.
+   * Height of the extruded line, in millimeters, as announced by the slicer,
+   * or `undefined` while no comment has announced one.
    * @remarks
    * Fed by `;HEIGHT:` comments (PrusaSlicer family), which vary throughout a
-   * print when adaptive layer height is enabled. Paths created while this is
-   * `undefined` carry no height of their own and fall back at render time to
-   * the global setting, then to the built-in 0.2.
+   * print when adaptive layer height is enabled. Outranks the supplied and
+   * derived heights for the same reason as `extrusionWidth`.
    */
   lineHeight: number | undefined = undefined;
   /** Current units (millimeters or inches) */

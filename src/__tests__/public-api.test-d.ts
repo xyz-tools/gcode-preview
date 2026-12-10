@@ -21,8 +21,7 @@ import type {
   GCodeCommand,
   Job,
   GCodePreviewOptions,
-  SceneManagerOptions,
-  DevModeOptions
+  SceneManagerOptions
 } from '../gcode-preview';
 import {
   GCodePreview as GCodePreviewClass,
@@ -37,7 +36,6 @@ describe('public API types', () => {
     it('has exactly the documented option keys', () => {
       expectTypeOf<keyof GCodePreviewOptions>().toEqualTypeOf<
         // LibOptions
-        | 'devMode'
         | 'minLayerThreshold'
         | 'droppable'
         | 'keepLines'
@@ -67,7 +65,6 @@ describe('public API types', () => {
     });
 
     it('keeps the documented option field types', () => {
-      expectTypeOf<GCodePreviewOptions['devMode']>().toEqualTypeOf<boolean | DevModeOptions | undefined>();
       expectTypeOf<GCodePreviewOptions['minLayerThreshold']>().toEqualTypeOf<number | undefined>();
       expectTypeOf<GCodePreviewOptions['droppable']>().toEqualTypeOf<boolean | undefined>();
       expectTypeOf<GCodePreviewOptions['keepLines']>().toEqualTypeOf<boolean | undefined>();
@@ -83,6 +80,7 @@ describe('public API types', () => {
       expectTypeOf<GCodePreviewOptions['boundingBoxColor']>().toEqualTypeOf<ColorRepresentation | undefined>();
       expectTypeOf<GCodePreviewOptions['initialCameraPosition']>().toEqualTypeOf<number[] | undefined>();
       expectTypeOf<GCodePreviewOptions['lineWidth']>().toEqualTypeOf<number | undefined>();
+      expectTypeOf<SceneManager['lineWidth']>().toEqualTypeOf<number>();
       expectTypeOf<GCodePreviewOptions['lineHeight']>().toEqualTypeOf<number | undefined>();
       expectTypeOf<GCodePreviewOptions['extrusionWidth']>().toEqualTypeOf<number | undefined>();
       expectTypeOf<GCodePreviewOptions['startLayer']>().toEqualTypeOf<number | undefined>();
@@ -130,20 +128,6 @@ describe('public API types', () => {
     });
   });
 
-  describe('DevModeOptions', () => {
-    it('has exactly the documented keys and field types', () => {
-      expectTypeOf<keyof DevModeOptions>().toEqualTypeOf<
-        'camera' | 'sceneManager' | 'parser' | 'buildVolume' | 'devHelpers' | 'statsContainer'
-      >();
-      expectTypeOf<DevModeOptions['camera']>().toEqualTypeOf<boolean | undefined>();
-      expectTypeOf<DevModeOptions['sceneManager']>().toEqualTypeOf<boolean | undefined>();
-      expectTypeOf<DevModeOptions['parser']>().toEqualTypeOf<boolean | undefined>();
-      expectTypeOf<DevModeOptions['buildVolume']>().toEqualTypeOf<boolean | undefined>();
-      expectTypeOf<DevModeOptions['devHelpers']>().toEqualTypeOf<boolean | undefined>();
-      expectTypeOf<DevModeOptions['statsContainer']>().toEqualTypeOf<HTMLElement | undefined>();
-    });
-  });
-
   describe('GCodePreview', () => {
     it('is constructed from GCodePreviewOptions', () => {
       expectTypeOf<ConstructorParameters<typeof GCodePreviewClass>>().toEqualTypeOf<[GCodePreviewOptions]>();
@@ -154,7 +138,6 @@ describe('public API types', () => {
       expectTypeOf<GCodePreview['sceneManager']>().toEqualTypeOf<SceneManager>();
       expectTypeOf<GCodePreview['parser']>().toEqualTypeOf<Parser>();
       expectTypeOf<GCodePreview['countLayers']>().toEqualTypeOf<number>();
-      expectTypeOf<GCodePreview['devMode']>().toEqualTypeOf<boolean | DevModeOptions | undefined>();
       expectTypeOf<GCodePreview['onJobUpdated']>().toEqualTypeOf<((job: Job) => void) | undefined>();
       expectTypeOf<GCodePreview['onStreamEnd']>().toEqualTypeOf<(() => void) | undefined>();
     });
@@ -169,6 +152,7 @@ describe('public API types', () => {
       expectTypeOf<GCodePreview['readStream']>().toEqualTypeOf<
         (stream: ReadableStream, options?: { render?: boolean }) => Promise<void>
       >();
+      expectTypeOf<GCodePreview['executeCommands']>().toEqualTypeOf<(commands: GCodeCommand[]) => void>();
     });
   });
 
@@ -226,13 +210,18 @@ describe('public API types', () => {
       expectTypeOf<Parser['lines']>().toEqualTypeOf<string[]>();
       expectTypeOf<Parser['lineCount']>().toEqualTypeOf<number>();
       expectTypeOf<keyof Parser['metadata']>().toEqualTypeOf<
-        'thumbnails' | 'layerMetadata' | 'extrusionDimensions' | 'slicerName'
+        | 'thumbnails'
+        | 'layerMetadata'
+        | 'extrusionDimensions'
+        | 'slicerName'
+        | 'deriveExtrusionDimensions'
+        | 'filamentDiameter'
       >();
       expectTypeOf<Parameters<Parser['parseGCode']>>().toEqualTypeOf<[string | string[]]>();
       expectTypeOf<keyof ReturnType<Parser['parseGCode']>>().toEqualTypeOf<'metadata' | 'commands'>();
       expectTypeOf<ReturnType<Parser['parseGCode']>['commands']>().toEqualTypeOf<GCodeCommand[]>();
       expectTypeOf<Parameters<Parser['parseCommand']>>().toEqualTypeOf<[string, boolean?]>();
-      expectTypeOf<ReturnType<Parser['parseCommand']>>().toEqualTypeOf<GCodeCommand | null>();
+      expectTypeOf<ReturnType<Parser['parseCommand']>>().toEqualTypeOf<GCodeCommand>();
     });
   });
 
@@ -256,10 +245,32 @@ describe('public API types', () => {
   });
 
   describe('Job', () => {
-    it('is constructed from optional state and layer threshold', () => {
+    it('is constructed from optional state, layer threshold and supplied dimensions', () => {
       expectTypeOf<ConstructorParameters<typeof JobClass>>().toEqualTypeOf<
-        [{ state?: Job['state']; minLayerThreshold?: number }?]
+        [{ state?: Job['state']; minLayerThreshold?: number; extrusionWidth?: number; lineHeight?: number }?]
       >();
+    });
+
+    it('exposes the print state, carrying only the dimensions the slicer announced', () => {
+      // Reachable as job.state, so these are public whether or not State is
+      // exported. The derived dimensions are deliberately absent: they are the
+      // Job's own working values, not part of the surface.
+      expectTypeOf<keyof Job['state']>().toEqualTypeOf<
+        | 'x'
+        | 'y'
+        | 'z'
+        | 'e'
+        | 'relativeExtrusion'
+        | 'positionShift'
+        | 'tool'
+        | 'extrusionWidth'
+        | 'lineHeight'
+        | 'units'
+        | 'isHomed'
+        | 'applyExtrusion'
+      >();
+      expectTypeOf<Job['state']['extrusionWidth']>().toEqualTypeOf<number | undefined>();
+      expectTypeOf<Job['state']['lineHeight']>().toEqualTypeOf<number | undefined>();
     });
 
     it('keeps its public fields, getters and method signatures', () => {
@@ -276,7 +287,7 @@ describe('public API types', () => {
       >();
       expectTypeOf<Job['resumeLastPath']>().toEqualTypeOf<() => void>();
       expectTypeOf<Job['resolvePosition']>().toEqualTypeOf<() => { x: number; y: number; z: number }>();
-      expectTypeOf<Job['stats']>().toEqualTypeOf<{
+      expectTypeOf<Omit<Job['stats'], 'recordExtrusion'>>().toEqualTypeOf<{
         retractions: number;
         deretractions: number;
         feedrateChanges: number;
@@ -284,6 +295,7 @@ describe('public API types', () => {
         points: number;
         extrusionDistance: number;
       }>();
+      expectTypeOf<Job['stats']['recordExtrusion']>().toEqualTypeOf<(delta: number) => void>();
     });
   });
 });

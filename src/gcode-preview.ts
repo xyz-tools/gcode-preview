@@ -2,9 +2,8 @@ import { SceneManager, SceneManagerOptions } from './scene-manager';
 import { GCodeCommand, Parser } from './parser/gcode-parser';
 import { Interpreter } from './interpreter';
 import { Job } from './job';
-import { DevGUI, type DevModeOptions } from './dev-gui';
-import Stats from 'three/examples/jsm/libs/stats.module.js';
 import { makeDroppable } from './extra/dom-utils';
+import { StreamTextDecoder } from './helpers/stream-text';
 import { splitChunk } from './helpers/split-chunk';
 
 /** While streaming, how often (at most) the paths parsed so far are drawn. */
@@ -14,8 +13,6 @@ const LIVE_RENDER_INTERVAL_MS = 250;
  * Preview-level options, merged into {@link GCodePreviewOptions}.
  */
 type LibOptions = {
-  /** Enable developer mode with additional controls */
-  devMode?: boolean | DevModeOptions;
   minLayerThreshold?: number;
   /** Enable drag and drop file handling */
   droppable?: boolean;
@@ -89,18 +86,9 @@ export class GCodePreview {
   private _sceneManager: SceneManager | null;
   /** The G-code parser instance */
   private _parser: Parser | null;
-  private opts: GCodePreviewOptions | null;
+  private readonly opts: GCodePreviewOptions;
 
   private interpreter: Interpreter;
-
-  // dev mode
-  /** Developer mode configuration */
-  private _devMode?: boolean | DevModeOptions = false;
-  /** Performance stats */
-  private stats?: Stats;
-  /** Container for stats display */
-  private statsContainer?: HTMLElement;
-  private devGui?: DevGUI;
 
   /** The WebGL sceneManager instance for direct access to rendering properties */
   get sceneManager(): SceneManager {
@@ -110,12 +98,9 @@ export class GCodePreview {
     return this._sceneManager;
   }
 
-  /** Builds a SceneManager wired to feed the stats display. */
+  /** Builds a SceneManager for the current options and job. */
   private createSceneManager(): SceneManager {
-    const sceneManager = new SceneManager(this.opts, this.job);
-    sceneManager.onFrameRendered = () => this.stats?.update();
-
-    return sceneManager;
+    return new SceneManager(this.opts, this.job);
   }
 
   /** The G-code parser instance */
@@ -128,7 +113,7 @@ export class GCodePreview {
 
   /** Builds a parser carrying the preview's parsing options. */
   private createParser(): Parser {
-    return new Parser({ keepLines: this.opts?.keepLines });
+    return new Parser({ keepLines: this.opts.keepLines });
   }
 
   /**
@@ -139,16 +124,6 @@ export class GCodePreview {
     return this.job.countLayers;
   }
 
-  get devMode(): boolean | DevModeOptions | undefined {
-    return this._devMode;
-  }
-
-  set devMode(value: boolean | DevModeOptions | undefined) {
-    this._devMode = value;
-    this.devGui?.destroy();
-    this.initGui();
-  }
-
   /**
    * Creates a new GCodePreview instance
    * @param opts - Configuration options for the preview
@@ -157,28 +132,31 @@ export class GCodePreview {
     this.opts = opts;
     this.interpreter = new Interpreter({ arcChordTolerance: opts.arcChordTolerance });
     this._parser = this.createParser();
-    this.job = new Job({ minLayerThreshold: this.opts.minLayerThreshold });
-    // note: reads opts.devMode because this.devMode is only assigned below,
-    // once the scene manager needed by its setter exists
-    this.stats = opts.devMode ? new Stats() : undefined;
+    this.job = new Job({
+      minLayerThreshold: this.opts.minLayerThreshold,
+      // a dimension the caller asked for is not derived from the moves
+      extrusionWidth: this.opts.extrusionWidth,
+      lineHeight: this.opts.lineHeight
+    });
     this._sceneManager = this.createSceneManager();
-    // the devMode setter also creates the dev GUI, so no separate initGui() call
-    this.devMode = opts?.devMode;
 
-    this.initStats();
     if (opts.droppable) makeDroppable(this);
   }
 
   /**
-   * Clears the preview and resets the parser, sceneManager, gui and job
+   * Clears the preview and resets the parser, sceneManager and job
    */
   clear(): void {
     this._parser = this.createParser();
-    this.job = new Job({ minLayerThreshold: this.opts.minLayerThreshold });
+    this.job = new Job({
+      minLayerThreshold: this.opts.minLayerThreshold,
+      // a dimension the caller asked for is not derived from the moves
+      extrusionWidth: this.opts.extrusionWidth,
+      lineHeight: this.opts.lineHeight
+    });
     this.sceneManager.clear();
     this.sceneManager.job = this.job;
     this.sceneManager.render();
-    this.devGui?.reset();
   }
 
   /**
@@ -209,8 +187,13 @@ export class GCodePreview {
     gcode: string | string[] | ReadableStream,
     options: { render?: boolean } = { render: true }
   ): Promise<void> {
+    // the job this call feeds; clear() swaps in a replacement
+    const job = this.job;
     if (gcode instanceof ReadableStream) {
       await this.readStream(gcode, { render: options.render });
+      // clear() ran mid-stream: the replacement job belongs to another caller,
+      // so don't warn about or render it on behalf of this superseded load
+      if (this.job !== job) return;
     } else {
       const { commands, metadata } = this.parser.parseGCode(gcode);
       this.job.metadata = metadata;
@@ -228,8 +211,17 @@ export class GCodePreview {
     }
   }
 
+  /**
+   * Reads a stream of G-code to its end, folding it into the job as it arrives
+   * @param stream - Stream of text chunks, or of bytes to decode as UTF-8
+   * @param options - Options for rendering: { render: boolean }
+   * @remarks
+   * Fires {@link onStreamEnd} once the stream has been read to the end. Use
+   * {@link processGCodeStream} to also get the final render.
+   */
   async readStream(stream: ReadableStream, options: { render?: boolean } = {}): Promise<void> {
     const reader = stream.getReader();
+    const decoder = new StreamTextDecoder();
     // the job this stream feeds; clear() swaps in a replacement
     const job = this.job;
     let result;
@@ -245,21 +237,22 @@ export class GCodePreview {
         await reader.cancel();
         return;
       }
-      const length = result.value?.length ?? 0;
-      if (length === 0) {
-        // TextDecoderStream can legitimately emit an empty chunk (e.g. one
-        // holding only a partial multi-byte sequence). Skip it and keep
+      const text = decoder.decode(result.value);
+      if (text === '') {
+        // A chunk can legitimately carry no text: a TextDecoderStream emits ''
+        // for one holding only part of a multi-byte character, and our own
+        // decoder holds such bytes back the same way. Skip it and keep
         // reading; the loop only ends when the stream reports done.
         continue;
       }
-      console.debug('reading from stream', Math.floor(length / 1024), 'kB');
-      size += length;
-      const split = splitChunk(tail, result.value);
+      console.debug('reading from stream', Math.floor(text.length / 1024), 'kB');
+      size += text.length;
+      const split = splitChunk(tail, text);
       tail = split.tail;
 
-      // Parsing '' would still count a line -- ''.split('\n') is [''] -- and
-      // shift every lineIndex after it. Chunks complete nothing often: bytes
-      // arrive without a newline, or splitChunk holds a comment run back.
+      // Chunks complete nothing often: bytes arrive without a newline, or
+      // splitChunk holds a comment run back. Parsing '' yields zero lines,
+      // so skipping it just saves a no-op round through the parser.
       if (split.complete === '') continue;
 
       const { commands, metadata } = this.parser.parseGCode(split.complete);
@@ -277,12 +270,16 @@ export class GCodePreview {
       // pile up draw calls
       if (
         options.render &&
-        performance.now() - lastDrawnAt >= (this.opts?.liveRenderInterval ?? LIVE_RENDER_INTERVAL_MS)
+        performance.now() - lastDrawnAt >= (this.opts.liveRenderInterval ?? LIVE_RENDER_INTERVAL_MS)
       ) {
         this.sceneManager.renderProgressive();
         lastDrawnAt = performance.now();
       }
     } while (!result.done);
+
+    // bytes of a character the stream ended in the middle of belong to the
+    // last line too
+    tail += decoder.flush();
 
     // flush the leftover tail: a file whose last line has no trailing newline
     // still needs that final command parsed and executed
@@ -296,10 +293,22 @@ export class GCodePreview {
   }
 
   /**
-   * Folds parsed commands into the job and announces the result.
-   * @param commands - Parsed G-code commands
+   * Executes already-parsed commands into the current job, without rendering.
+   * @param commands - Parsed G-code commands (e.g. from `parser.parseGCode(...).commands`)
+   *
+   * @remarks
+   * Feeds the commands to the interpreter, which folds the resulting paths and
+   * state changes into `job`, then fires {@link onJobUpdated}. Nothing is
+   * drawn: call `sceneManager.render()` (or a processGCode variant) to see the
+   * result.
+   *
+   * Safe to call repeatedly: each call resumes the job's in-progress path
+   * before executing and finishes it after, so commands delivered across many
+   * calls accumulate into the job exactly as one big call would. This is how
+   * the streaming path executes each chunk, and it lets external tools (such
+   * as debuggers) step through a file command by command.
    */
-  private executeCommands(commands: GCodeCommand[]): void {
+  executeCommands(commands: GCodeCommand[]): void {
     this.interpreter.execute(commands, this.job);
     this.onJobUpdated?.(this.job);
   }
@@ -308,44 +317,9 @@ export class GCodePreview {
    * Disposes of all resources and cleans up
    */
   dispose(): void {
-    this.devGui?.destroy();
-    this.devGui = undefined;
-
     // Dispose sceneManager (heaviest resource user)
     this._sceneManager?.dispose();
     this._sceneManager = null;
-
-    this.stats?.end();
-    this.stats?.dom?.remove();
-    this.stats = undefined;
-  }
-
-  /**
-   * Initializes the development GUI if enabled
-   * @private
-   */
-  private initGui(): void {
-    if (!this.opts || !this._sceneManager) return;
-    if (this.devMode === false || this.devMode === undefined) return;
-
-    if (typeof this.devMode === 'boolean' && this.devMode === true) {
-      this.devGui = new DevGUI(this);
-    } else if (typeof this.devMode === 'object') {
-      this.devGui = new DevGUI(this, this.devMode);
-    }
-  }
-
-  /**
-   * Initializes performance statistics display if enabled
-   */
-  private initStats() {
-    if (this.stats) {
-      if (typeof this.devMode === 'object') {
-        this.statsContainer = this.devMode.statsContainer;
-      }
-      (this.statsContainer ?? document.body).appendChild(this.stats.dom);
-      this.stats.dom.classList.add('stats');
-    }
   }
 }
 
@@ -355,5 +329,5 @@ export class GCodePreview {
  * This class provides a simple interface for rendering G-code previews.
  * Most properties and methods are available through the `sceneManager` property.
  */
-export { SceneManager, DevModeOptions, GCodeCommand, Parser, Job };
+export { SceneManager, GCodeCommand, Parser, Job };
 export type { SceneManagerOptions };
