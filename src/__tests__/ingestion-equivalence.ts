@@ -57,8 +57,8 @@ vi.mock('three', async (importOriginal) => {
 
 type Ingest = (preview: GCodePreview, gcode: string) => Promise<void>;
 
-/** Wraps pre-cut string chunks in a ReadableStream, delivered in order. */
-const makeStream = (chunks: string[]) =>
+/** Wraps pre-cut chunks, of text or of bytes, in a ReadableStream, delivered in order. */
+const makeStream = (chunks: (string | Uint8Array)[]) =>
   new ReadableStream({
     start(controller) {
       chunks.forEach((chunk) => controller.enqueue(chunk));
@@ -80,6 +80,26 @@ const streamIngest =
   (size: number): Ingest =>
   async (preview, gcode) => {
     await preview.processGCodeStream(makeStream(chunksOf(gcode, size)), { render: false });
+  };
+
+/** Cuts the UTF-8 bytes of the input into fixed-size chunks, in order. */
+const byteChunksOf = (gcode: string, size: number): Uint8Array[] => {
+  const bytes = new TextEncoder().encode(gcode);
+  const chunks: Uint8Array[] = [];
+  for (let i = 0; i < bytes.length; i += size) {
+    chunks.push(bytes.subarray(i, i + size));
+  }
+  return chunks;
+};
+
+/**
+ * Streams the gcode as bytes, the way `response.body` and `file.stream()`
+ * deliver it, with no TextDecoderStream in between.
+ */
+const byteStreamIngest =
+  (size: number): Ingest =>
+  async (preview, gcode) => {
+    await preview.processGCodeStream(makeStream(byteChunksOf(gcode, size)), { render: false });
   };
 
 // 856 base64 chars of a 16x16 PNG, same fixture as parse-thumbnail.ts. Copied
@@ -106,7 +126,20 @@ const MODES: [name: string, ingest: Ingest][] = [
   ['stream chunk=1', streamIngest(1)],
   ['stream chunk=7', streamIngest(7)],
   // 64k delivers the whole file in a single chunk (65536 > every fixture here)
-  ['stream chunk=64k', streamIngest(64 * 1024)]
+  ['stream chunk=64k', streamIngest(64 * 1024)],
+  // Bytes instead of text (#506). One byte per chunk cuts every multi-byte
+  // character in half, which only decodes if the bytes are held across chunks.
+  ['byte stream chunk=1', byteStreamIngest(1)],
+  ['byte stream chunk=7', byteStreamIngest(7)],
+  ['byte stream chunk=64k', byteStreamIngest(64 * 1024)],
+  [
+    // the README's streaming snippet, with a Response standing in for fetch()
+    'a fetch response body',
+    async (preview, gcode) => {
+      const response = new Response(gcode);
+      await preview.processGCodeStream(response.body, { render: false });
+    }
+  ]
 ];
 
 function createPreview(): GCodePreview {
@@ -157,6 +190,62 @@ describe.each(MODES)('ingestion via %s', (_name, ingest) => {
     expect(preview.job.paths[1].vertices).toEqual([5, 5, 0.2, 15, 5, 0.2]);
     expect(preview.job.state.x).toEqual(15);
     expect(preview.job.state.y).toEqual(5);
+  });
+
+  /**
+   * Wraps the preview's parseGCode so every command produced during ingestion
+   * is counted, whichever mode delivered it. Returns the running-total getter.
+   */
+  const countParsedCommands = (target: GCodePreview): (() => number) => {
+    const parser = target.parser;
+    const original = parser.parseGCode.bind(parser);
+    let count = 0;
+    parser.parseGCode = (input) => {
+      const result = original(input);
+      count += result.commands.length;
+      return result;
+    };
+    return () => count;
+  };
+
+  test('a newline-terminated file yields the same lineCount and command count', async () => {
+    // Every bundled demo file ends in '\n'. That terminator must not add a
+    // phantom empty line (whole-string split) nor phantom per-chunk lines
+    // (streamed no-newline chunks): whole-string and streamed parses of the
+    // exact same bytes must agree line for line.
+    const gcode = 'G28\nG0 X10 Y10 Z0.2\nG1 X20 Y10 E1\n';
+    const parsedCommands = countParsedCommands(preview);
+
+    await ingest(preview, gcode);
+
+    expect(preview.parser.lineCount).toEqual(3);
+    expect(parsedCommands()).toEqual(3);
+  });
+
+  test('a file without a trailing newline yields the same lineCount and command count', async () => {
+    const gcode = 'G28\nG0 X5 Y5 Z0.2\nG1 X15 Y5 E1';
+    const parsedCommands = countParsedCommands(preview);
+
+    await ingest(preview, gcode);
+
+    expect(preview.parser.lineCount).toEqual(3);
+    expect(parsedCommands()).toEqual(3);
+  });
+
+  test('mid-file blank lines count once each, in every ingestion mode', async () => {
+    // Two blank lines plus a terminating newline: each blank line is exactly
+    // one (empty) line and one empty command in every mode, and the final
+    // newline adds nothing.
+    const gcode = 'G28\n\nG0 X10 Y10 Z0.5\n\nG1 X20 Y10 E1\n';
+    const parsedCommands = countParsedCommands(preview);
+
+    await ingest(preview, gcode);
+
+    expect(preview.parser.lineCount).toEqual(5);
+    expect(parsedCommands()).toEqual(5);
+    // the blank lines change nothing downstream
+    expect(preview.job.paths.length).toEqual(2);
+    expect(preview.job.paths[1].vertices).toEqual([10, 10, 0.5, 20, 10, 0.5]);
   });
 
   test('a two-layer print indexes the same layers and paths per layer', async () => {
@@ -228,6 +317,30 @@ describe.each(MODES)('ingestion via %s', (_name, ingest) => {
     expect(preview.job.state.x).toEqual(20);
     expect(preview.job.state.y).toEqual(20);
     expect(preview.job.state.z).toEqual(0.5);
+  });
+
+  test('non-ASCII comments survive, and do not disturb the moves around them', async () => {
+    // Slicers write settings and object names into comments as UTF-8. '°' and
+    // 'é' are two bytes each and '温' is three, so the byte modes cut inside
+    // every one of them at chunk=1, and inside some at chunk=7.
+    const comment = '; température 200°C, 温度, pièce n° 2';
+    const gcode = ['G28', 'M83', comment, 'G0 X10 Y10 Z0.2', 'G1 X20 Y10 E1 ; première ligne', 'G1 X20 Y20 E1'].join(
+      '\n'
+    );
+    const parsedComments: (string | undefined)[] = [];
+    const parser = preview.parser;
+    const original = parser.parseGCode.bind(parser);
+    parser.parseGCode = (input) => {
+      const result = original(input);
+      parsedComments.push(...result.commands.map((command) => command.comment));
+      return result;
+    };
+
+    await ingest(preview, gcode);
+
+    expect(parsedComments.filter((text) => text !== undefined)).toEqual([comment.slice(2), 'première ligne']);
+    expect(preview.job.paths.length).toEqual(2);
+    expect(preview.job.paths[1].vertices).toEqual([10, 10, 0.2, 20, 10, 0.2, 20, 20, 0.2]);
   });
 
   test('an embedded multi-line thumbnail parses identically', async () => {
@@ -427,5 +540,38 @@ describe.each(MODES)('ingestion via %s', (_name, ingest) => {
       min: expect.objectContaining({ x: 10, y: 10, z: 1 }),
       max: expect.objectContaining({ x: 30, y: 25, z: 1 })
     });
+  });
+});
+
+describe('public executeCommands re-entrancy', () => {
+  // External tools (the devtools debugger among them) step through a file by
+  // calling executeCommands repeatedly with small batches. That only works
+  // because each call resumes the job's in-progress path before executing and
+  // finishes it afterwards — this test pins that contract with real objects.
+  test('command-by-command calls accumulate into the job exactly like one big call', () => {
+    // Same fixture and expectations as 'a multi-move file yields the exact
+    // same paths and vertices' above: concrete values, not mode-vs-mode.
+    const lines = ['G28', 'M83', 'G0 X10 Y10 Z0.2', 'G1 X20 Y10 E1', 'G1 X20 Y20 E1', 'G1 X10 Y20 E1'];
+    const oneshot = createPreview();
+    const stepped = createPreview();
+
+    try {
+      oneshot.executeCommands(oneshot.parser.parseGCode(lines).commands);
+
+      for (const line of lines) {
+        stepped.executeCommands(stepped.parser.parseGCode([line]).commands);
+      }
+
+      for (const preview of [oneshot, stepped]) {
+        expect(preview.job.paths.length).toEqual(2);
+        expect(preview.job.paths[0].travelType).toEqual(PathType.Travel);
+        expect(preview.job.paths[0].vertices).toEqual([0, 0, 0, 10, 10, 0.2]);
+        expect(preview.job.paths[1].travelType).toEqual(PathType.Extrusion);
+        expect(preview.job.paths[1].vertices).toEqual([10, 10, 0.2, 20, 10, 0.2, 20, 20, 0.2, 10, 20, 0.2]);
+      }
+    } finally {
+      oneshot.dispose();
+      stepped.dispose();
+    }
   });
 });

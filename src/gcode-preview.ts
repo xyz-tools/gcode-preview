@@ -3,6 +3,7 @@ import { GCodeCommand, Parser } from './parser/gcode-parser';
 import { Interpreter } from './interpreter';
 import { Job } from './job';
 import { makeDroppable } from './extra/dom-utils';
+import { StreamTextDecoder } from './helpers/stream-text';
 import { splitChunk } from './helpers/split-chunk';
 
 /** While streaming, how often (at most) the paths parsed so far are drawn. */
@@ -186,8 +187,13 @@ export class GCodePreview {
     gcode: string | string[] | ReadableStream,
     options: { render?: boolean } = { render: true }
   ): Promise<void> {
+    // the job this call feeds; clear() swaps in a replacement
+    const job = this.job;
     if (gcode instanceof ReadableStream) {
       await this.readStream(gcode, { render: options.render });
+      // clear() ran mid-stream: the replacement job belongs to another caller,
+      // so don't warn about or render it on behalf of this superseded load
+      if (this.job !== job) return;
     } else {
       const { commands, metadata } = this.parser.parseGCode(gcode);
       this.job.metadata = metadata;
@@ -205,8 +211,17 @@ export class GCodePreview {
     }
   }
 
+  /**
+   * Reads a stream of G-code to its end, folding it into the job as it arrives
+   * @param stream - Stream of text chunks, or of bytes to decode as UTF-8
+   * @param options - Options for rendering: { render: boolean }
+   * @remarks
+   * Fires {@link onStreamEnd} once the stream has been read to the end. Use
+   * {@link processGCodeStream} to also get the final render.
+   */
   async readStream(stream: ReadableStream, options: { render?: boolean } = {}): Promise<void> {
     const reader = stream.getReader();
+    const decoder = new StreamTextDecoder();
     // the job this stream feeds; clear() swaps in a replacement
     const job = this.job;
     let result;
@@ -222,21 +237,22 @@ export class GCodePreview {
         await reader.cancel();
         return;
       }
-      const length = result.value?.length ?? 0;
-      if (length === 0) {
-        // TextDecoderStream can legitimately emit an empty chunk (e.g. one
-        // holding only a partial multi-byte sequence). Skip it and keep
+      const text = decoder.decode(result.value);
+      if (text === '') {
+        // A chunk can legitimately carry no text: a TextDecoderStream emits ''
+        // for one holding only part of a multi-byte character, and our own
+        // decoder holds such bytes back the same way. Skip it and keep
         // reading; the loop only ends when the stream reports done.
         continue;
       }
-      console.debug('reading from stream', Math.floor(length / 1024), 'kB');
-      size += length;
-      const split = splitChunk(tail, result.value);
+      console.debug('reading from stream', Math.floor(text.length / 1024), 'kB');
+      size += text.length;
+      const split = splitChunk(tail, text);
       tail = split.tail;
 
-      // Parsing '' would still count a line -- ''.split('\n') is [''] -- and
-      // shift every lineIndex after it. Chunks complete nothing often: bytes
-      // arrive without a newline, or splitChunk holds a comment run back.
+      // Chunks complete nothing often: bytes arrive without a newline, or
+      // splitChunk holds a comment run back. Parsing '' yields zero lines,
+      // so skipping it just saves a no-op round through the parser.
       if (split.complete === '') continue;
 
       const { commands, metadata } = this.parser.parseGCode(split.complete);
@@ -261,6 +277,10 @@ export class GCodePreview {
       }
     } while (!result.done);
 
+    // bytes of a character the stream ended in the middle of belong to the
+    // last line too
+    tail += decoder.flush();
+
     // flush the leftover tail: a file whose last line has no trailing newline
     // still needs that final command parsed and executed
     if (tail !== '') {
@@ -273,10 +293,22 @@ export class GCodePreview {
   }
 
   /**
-   * Folds parsed commands into the job and announces the result.
-   * @param commands - Parsed G-code commands
+   * Executes already-parsed commands into the current job, without rendering.
+   * @param commands - Parsed G-code commands (e.g. from `parser.parseGCode(...).commands`)
+   *
+   * @remarks
+   * Feeds the commands to the interpreter, which folds the resulting paths and
+   * state changes into `job`, then fires {@link onJobUpdated}. Nothing is
+   * drawn: call `sceneManager.render()` (or a processGCode variant) to see the
+   * result.
+   *
+   * Safe to call repeatedly: each call resumes the job's in-progress path
+   * before executing and finishes it after, so commands delivered across many
+   * calls accumulate into the job exactly as one big call would. This is how
+   * the streaming path executes each chunk, and it lets external tools (such
+   * as debuggers) step through a file command by command.
    */
-  private executeCommands(commands: GCodeCommand[]): void {
+  executeCommands(commands: GCodeCommand[]): void {
     this.interpreter.execute(commands, this.job);
     this.onJobUpdated?.(this.job);
   }
