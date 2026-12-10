@@ -182,10 +182,6 @@ export class GCodePreview {
    * @param options - Options for rendering: { render: boolean }
    * @remarks
    * Parses the G-code, executes commands, and renders the paths if `render` is true.
-   *
-   * A `ReadableStream` may carry text or bytes. Bytes are decoded as UTF-8, so
-   * `(await fetch(url)).body` and `file.stream()` can be passed as they are;
-   * piping them through a `TextDecoderStream` first works too.
    */
   async processGCodeStream(
     gcode: string | string[] | ReadableStream,
