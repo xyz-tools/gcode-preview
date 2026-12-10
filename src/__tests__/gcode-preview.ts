@@ -235,6 +235,21 @@ describe('GCodePreview', () => {
         expect(renderDone).toBe(true);
       });
 
+      it('does not render the replacement job when clear() supersedes a streaming load', async () => {
+        const stream = new ReadableStream({ start() {} });
+        vi.spyOn(preview, 'readStream').mockImplementation(async () => {
+          vi.mocked(Job).mockImplementationOnce(function () {
+            return { ...mockJob };
+          } as never);
+          preview.clear();
+        });
+        mockSceneManager.renderAnimated.mockClear();
+
+        await preview.processGCodeStream(stream);
+
+        expect(mockSceneManager.renderAnimated).not.toHaveBeenCalled();
+      });
+
       it('should handle ReadableStream', async () => {
         const stream = new ReadableStream({
           start(controller) {

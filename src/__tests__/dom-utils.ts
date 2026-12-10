@@ -92,4 +92,21 @@ describe('makeDroppable', () => {
     expect(stub.clear).not.toHaveBeenCalled();
     expect(stub.processGCodeStream).not.toHaveBeenCalled();
   });
+
+  it('does not announce a file whose load was superseded by clear()', async () => {
+    const { canvas, stub } = makePreview();
+    const onUpdate = vi.fn();
+    canvas.addEventListener('update', onUpdate);
+    stub.processGCodeStream.mockImplementationOnce(async () => {
+      // a second drop calls clear(), which swaps in a replacement job
+      stub.job = { layers: [{}], paths: [{}] } as typeof stub.job;
+    });
+
+    canvas.dispatchEvent(dragEvent('drop', { files: [new File(['G1 X1'], 'a.gcode')] }));
+    await vi.waitFor(() => expect(stub.processGCodeStream).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(onUpdate).not.toHaveBeenCalled();
+    expect(stub.sceneManager.endLayer).toBe(0);
+  });
 });
