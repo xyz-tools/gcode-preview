@@ -1,7 +1,22 @@
 {
   "$schema": "https://typedoc.org/schema.json",
   "entryPoints": [
-    "src/*.ts", "src/helpers/*.ts", "src/interpreter/commands/*.ts", "src/parser/*.ts"
+    "src/gcode-preview.ts"
+  ],
+  "intentionallyNotExported": [
+    "BoundingBox",
+    "BuildVolume",
+    "ExtrusionDimensionMetadata",
+    "GCodeParameters",
+    "JobStats",
+    "Layer",
+    "LayerMetadata",
+    "LineBox",
+    "ParseResult",
+    "ParserOptions",
+    "Path",
+    "PathType",
+    "State"
   ],
   "out": "demo/docs",
   "includeVersion": true,
