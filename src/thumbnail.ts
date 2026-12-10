@@ -2,6 +2,9 @@ const prefix = 'data:image/jpeg;base64,';
 
 /**
  * Represents a thumbnail image extracted from G-code
+ * @remarks
+ * Read thumbnails from `parser.metadata.thumbnails`, keyed by size (e.g.
+ * `'220x124'`). The parser is what builds them.
  */
 export class Thumbnail {
   /** Base64 encoded image characters */
@@ -9,6 +12,7 @@ export class Thumbnail {
 
   /**
    * Creates a new Thumbnail instance
+   * @internal
    * @param size - Dimensions in "WxH" format
    * @param width - Image width in pixels
    * @param height - Image height in pixels
@@ -23,6 +27,7 @@ export class Thumbnail {
 
   /**
    * Parses thumbnail information string into a Thumbnail instance
+   * @internal
    * @param thumbInfo - Thumbnail info string in format "WxH charLength"
    * @returns New Thumbnail instance
    */

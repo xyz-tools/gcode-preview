@@ -1,5 +1,7 @@
 import { SceneManager, SceneManagerOptions } from './scene-manager';
-import { GCodeCommand, Parser } from './parser/gcode-parser';
+import { GCodeCommand, Parser, type Metadata } from './parser/gcode-parser';
+import { type BuildVolumeDef } from './build-volume';
+import { type Thumbnail } from './thumbnail';
 import { Interpreter } from './interpreter';
 import { Job } from './job';
 import { makeDroppable } from './extra/dom-utils';
@@ -330,4 +332,7 @@ export class GCodePreview {
  * Most properties and methods are available through the `sceneManager` property.
  */
 export { SceneManager, GCodeCommand, Parser, Job };
-export type { SceneManagerOptions };
+// Types a consumer has to be able to name to use the documented API: the shape
+// of the `buildVolume` option, and what `parser.metadata` and its thumbnails hold.
+// Type-only: none of them can be constructed or imported as a value.
+export type { SceneManagerOptions, BuildVolumeDef, Metadata, Thumbnail };

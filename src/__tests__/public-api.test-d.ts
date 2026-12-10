@@ -21,7 +21,10 @@ import type {
   GCodeCommand,
   Job,
   GCodePreviewOptions,
-  SceneManagerOptions
+  SceneManagerOptions,
+  BuildVolumeDef,
+  Metadata,
+  Thumbnail
 } from '../gcode-preview';
 import {
   GCodePreview as GCodePreviewClass,
@@ -32,6 +35,30 @@ import {
 } from '../gcode-preview';
 
 describe('public API types', () => {
+  describe('types exported for the documented API', () => {
+    it('BuildVolumeDef is the shape of the buildVolume option', () => {
+      expectTypeOf<BuildVolumeDef>().toEqualTypeOf<{ x: number; y: number; z: number; smallGrid?: boolean }>();
+      expectTypeOf<GCodePreviewOptions['buildVolume']>().toEqualTypeOf<BuildVolumeDef | undefined>();
+    });
+
+    it('Metadata is what parser.metadata holds, with thumbnails keyed by size', () => {
+      expectTypeOf<Parser['metadata']>().toEqualTypeOf<Metadata>();
+      expectTypeOf<Metadata['thumbnails']>().toEqualTypeOf<Record<string, Thumbnail>>();
+    });
+
+    it('Thumbnail exposes its dimensions, its data and a ready-to-use data URL', () => {
+      expectTypeOf<Thumbnail['src']>().toEqualTypeOf<string>();
+      expectTypeOf<Thumbnail['isValid']>().toEqualTypeOf<boolean>();
+      expectTypeOf<Pick<Thumbnail, 'size' | 'width' | 'height' | 'chars' | 'charLength'>>().toEqualTypeOf<{
+        size: string;
+        width: number;
+        height: number;
+        chars: string;
+        charLength: number;
+      }>();
+    });
+  });
+
   describe('GCodePreviewOptions', () => {
     it('has exactly the documented option keys', () => {
       expectTypeOf<keyof GCodePreviewOptions>().toEqualTypeOf<
