@@ -5,7 +5,18 @@ For runnable snippets of the options shown here, see
 still on 2.x). For the full option reference, see the
 [API docs](https://gcode-preview.web.app/docs/).
 
+## Contents
 
+- [Multi-color / multi-tool prints](#multi-color--multi-tool-prints)
+- [Extrusion geometry: tubes vs lines](#extrusion-geometry-tubes-vs-lines)
+- [Arc moves (G2 / G3)](#arc-moves-g2--g3)
+- [Layer range](#layer-range)
+- [Top layer and last segment highlight](#top-layer-and-last-segment-highlight)
+- [Travel moves](#travel-moves)
+- [Build volume](#build-volume)
+- [Bounding box](#bounding-box)
+- [Orthographic and perspective cameras](#orthographic-and-perspective-cameras)
+- [CNC and laser toolpaths](#cnc-and-laser-toolpaths)
 
 ---
 
