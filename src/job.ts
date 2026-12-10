@@ -79,13 +79,9 @@ export class Job {
   private filamentCrossSection = Math.PI * (DEFAULT_FILAMENT_DIAMETER / 2) ** 2;
   /** Z of the last extrusion move, from which derived layer heights are measured */
   private lastExtrusionZ: number | undefined;
-  /** Width the caller supplied through the public API; suppresses deriving one */
-  private readonly suppliedExtrusionWidth: number | undefined;
-  /** Line height the caller supplied through the public API; suppresses deriving one */
-  private readonly suppliedLineHeight: number | undefined;
-  /** Width derived from the moves, used where nothing announced or supplied one */
+  /** Width derived from the moves, carried by paths the slicer announced none for */
   private derivedExtrusionWidth: number | undefined;
-  /** Line height derived from the Z steps, used on the same terms */
+  /** Line height derived from the Z steps, carried on the same terms */
   private derivedLineHeight: number | undefined;
   /** How many commands have been executed on this job — one per parsed line */
   private executedCommandCount = 0;
@@ -98,17 +94,24 @@ export class Job {
    * @param opts - Job options
    * @param opts.state - Initial state (default: State.initial)
    * @param opts.minLayerThreshold - Minimum layer height threshold (default: LayersIndexer.DEFAULT_TOLERANCE)
-   * @param opts.extrusionWidth - Width the caller supplied through the public API, if any
-   * @param opts.lineHeight - Line height the caller supplied through the public API, if any
-   * @remarks
-   * A dimension the caller supplied is not derived: asking for a width is a
-   * decision, while deriving one is an inference, and the decision wins. The
-   * slicer's own `;WIDTH:` / `;HEIGHT:` comments still outrank both.
+   * @param opts.extrusionWidth - Ignored, deprecated
+   * @param opts.lineHeight - Ignored, deprecated
    */
-  constructor(opts: { state?: State; minLayerThreshold?: number; extrusionWidth?: number; lineHeight?: number } = {}) {
+  constructor(
+    opts: {
+      state?: State;
+      minLayerThreshold?: number;
+      /**
+       * @deprecated Ignored. A supplied width now outranks the derived one at
+       * render time (see `SceneManager.extrusionWidth`), so the job no longer
+       * needs to know about it.
+       */
+      extrusionWidth?: number;
+      /** @deprecated Ignored, on the same terms as `extrusionWidth`. */
+      lineHeight?: number;
+    } = {}
+  ) {
     this.state = opts.state || State.initial;
-    this.suppliedExtrusionWidth = opts.extrusionWidth;
-    this.suppliedLineHeight = opts.lineHeight;
     this.layersIndexer = new LayersMetadataIndexer(this._layers, [], opts.minLayerThreshold);
     this.indexers = [
       new TravelTypeIndexer({ travel: this.travelPaths, extrusion: this.extrusionPaths }),
@@ -215,10 +218,12 @@ export class Job {
    * The width a path started now carries of its own: what the slicer
    * announced, else what the moves imply, else `undefined`.
    * @remarks
-   * A width the caller supplied is deliberately absent here. It suppresses
-   * the derivation, but baking it into the path would freeze it: the renderer
-   * applies it as a fallback, so leaving the path without one is what lets
-   * `SceneManager.extrusionWidth` still take effect after the file is loaded.
+   * A width the caller supplied is deliberately absent here, and plays no
+   * part in the derivation either. The renderer ranks it between the two
+   * (see `Path.resolveExtrusionWidthAt`), which needs the path to carry what
+   * the file says regardless of the setting: that is what lets
+   * `SceneManager.extrusionWidth` be set, changed and cleared after the file
+   * is loaded.
    */
   private get resolvedExtrusionWidth(): number | undefined {
     return this.state.extrusionWidth ?? this.derivedExtrusionWidth;
@@ -229,21 +234,25 @@ export class Job {
     return this.state.lineHeight ?? this.derivedLineHeight;
   }
 
+  /** Whether {@link resolvedExtrusionWidth} is the derived width and not an announced one */
+  private get extrusionWidthIsDerived(): boolean {
+    return this.state.extrusionWidth === undefined && this.derivedExtrusionWidth !== undefined;
+  }
+
+  /** Whether {@link resolvedLineHeight} is the derived height and not an announced one */
+  private get lineHeightIsDerived(): boolean {
+    return this.state.lineHeight === undefined && this.derivedLineHeight !== undefined;
+  }
+
   /**
    * Whether any move can still change a dimension
    * @internal
    * @remarks
-   * Lets the move handlers skip `deriveMoveDimensions` entirely. With both
-   * dimensions supplied the call is a no-op -- the height block is skipped,
-   * the width arithmetic returns early, and the `lastExtrusionZ` it would
-   * still advance is only ever read by the height block it cannot reach --
-   * but it is one call and one object per extruding move to find that out,
-   * which cost about 5 ms of a 3DBenchy interpret.
+   * Lets the move handlers skip `deriveMoveDimensions`, and the object each
+   * call takes, for a dialect that opted out of deriving.
    */
   get derivesAnything(): boolean {
-    return (
-      this.deriveDimensions && !(this.suppliedExtrusionWidth !== undefined && this.suppliedLineHeight !== undefined)
-    );
+    return this.deriveDimensions;
   }
 
   deriveMoveDimensions(
@@ -253,29 +262,27 @@ export class Job {
     if (!this.deriveDimensions || extruded <= 0) return;
 
     if (target.z !== undefined) {
-      if (this.suppliedLineHeight === undefined) {
-        const step = this.lastExtrusionZ === undefined ? target.z : target.z - this.lastExtrusionZ;
-        if (step >= MIN_DERIVED_HEIGHT && step <= MAX_DERIVED_HEIGHT) {
-          // rounded so consecutive layers with equal heights compare equal
-          // despite floating-point Z subtraction noise
-          this.derivedLineHeight = Math.round(step * 10000) / 10000;
-        }
+      const step = this.lastExtrusionZ === undefined ? target.z : target.z - this.lastExtrusionZ;
+      if (step >= MIN_DERIVED_HEIGHT && step <= MAX_DERIVED_HEIGHT) {
+        // rounded so consecutive layers with equal heights compare equal
+        // despite floating-point Z subtraction noise
+        this.derivedLineHeight = Math.round(step * 10000) / 10000;
       }
-      // Advanced even when the height is not being derived, so the anchor is
-      // still right if a later move does derive one.
+      // Advanced even when the step was out of range, so the anchor is still
+      // right for the next move.
       this.lastExtrusionZ = target.z;
     }
 
-    // Nothing below is needed while a width already outranks the derived one,
-    // whether the slicer announced it or the caller supplied it. Worth
-    // skipping rather than discarding -- on a file that announces every width
-    // (3DBenchy) the segment length and volume arithmetic is a third of the
-    // interpret time.
-    if (this.suppliedExtrusionWidth !== undefined || this.state.extrusionWidth !== undefined) return;
+    // Nothing below is needed while the slicer's announced width outranks the
+    // derived one. Worth skipping rather than discarding -- on a file that
+    // announces every width (3DBenchy) the segment length and volume
+    // arithmetic is a third of the interpret time.
+    if (this.state.extrusionWidth !== undefined) return;
 
-    // Whichever height the material was actually laid at, in the same order
-    // the paths resolve it: announced, then the caller's, then derived.
-    const height = this.state.lineHeight ?? this.suppliedLineHeight ?? this.derivedLineHeight;
+    // Whichever height the file says the material was laid at: announced,
+    // then derived. A height the caller supplied is a rendering choice and
+    // stays out of it, so the paths come out the same whatever is set.
+    const height = this.state.lineHeight ?? this.derivedLineHeight;
     if (height === undefined) return;
 
     // Resolved exactly like the rendered geometry: an unknown axis is assumed
@@ -378,7 +385,14 @@ export class Job {
    */
   breakPath(newType: PathType): Path {
     this.finishPath();
-    const currentPath = new Path(newType, this.resolvedExtrusionWidth, this.resolvedLineHeight, this.state.tool);
+    const currentPath = new Path(
+      newType,
+      this.resolvedExtrusionWidth,
+      this.resolvedLineHeight,
+      this.state.tool,
+      this.extrusionWidthIsDerived,
+      this.lineHeightIsDerived
+    );
     const pos = this.resolvePosition();
     currentPath.addPoint(pos.x, pos.y, pos.z);
     // The seed point is the extrusion's starting position, which the move
@@ -411,7 +425,12 @@ export class Job {
   continuePath(pathType: PathType): Path {
     const currentPath = this.inprogressPath;
     if (currentPath !== undefined && currentPath.travelType === pathType && currentPath.tool === this.state.tool) {
-      currentPath.updateDimensions(this.resolvedExtrusionWidth, this.resolvedLineHeight);
+      currentPath.updateDimensions(
+        this.resolvedExtrusionWidth,
+        this.resolvedLineHeight,
+        this.extrusionWidthIsDerived,
+        this.lineHeightIsDerived
+      );
       return currentPath;
     }
     return this.breakPath(pathType);

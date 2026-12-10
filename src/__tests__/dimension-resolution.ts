@@ -1,30 +1,30 @@
 /**
  * The extrusion dimension resolution chain, end to end.
  *
- * Width and height resolve through four levels that live in two different
- * phases, which is why no single piece of code states the whole rule:
+ * Width and height resolve through four levels. Two are what the file says,
+ * recorded on the Path at parse time; two are applied at render time. A point
+ * keeps the first value that exists:
  *
- *   parse time, baked into the Path
- *     1. announced   ;WIDTH: / ;HEIGHT: comments
- *     2. derived     volume + Z-step math from the moves
- *
- *   render time, applied to points that carry none
- *     3. supplied    the extrusionWidth / lineHeight option
+ *     1. announced   ;WIDTH: / ;HEIGHT: comments           (parse time)
+ *     2. supplied    the extrusionWidth / lineHeight option (render time)
+ *     3. derived     volume + Z-step math from the moves    (parse time)
  *     4. built-in    Path.DEFAULT_EXTRUSION_WIDTH / DEFAULT_LINE_HEIGHT
  *
- * A point keeps the first value that exists. Supplying a value also
- * suppresses level 2 for that dimension -- without that, a derived value,
- * baked in during the earlier phase, would outrank the caller's own choice.
+ * Level 2 sits between two parse-time levels, which is why the Path records
+ * where its value came from and the ranking happens when the geometry is
+ * built: the option can then be set, changed and cleared after the file is
+ * loaded, and clearing it lands exactly where never setting it would have.
  *
  * These tests drive the real GCodePreview and read the dimensions off the
- * geometry the renderer actually builds, so they cover the option being split
- * between the Job (which decides whether to derive) and the ObjectsManager
- * (which applies the fallback). Asserting on Path or State instead would miss
+ * geometry the renderer actually builds, so they cover the chain being split
+ * between the Job (which records what the file says) and the ObjectsManager
+ * (which holds the option). Asserting on Path or State instead would miss
  * exactly the wiring that makes the chain hold.
  */
 import { describe, test, expect, vi, afterEach } from 'vitest';
 
 import { GCodePreview } from '../gcode-preview';
+import { ObjectsManager } from '../objects-manager';
 import { Path, PathType } from '../path';
 import type { ExtrusionGeometry } from '../extrusion-geometry';
 
@@ -106,15 +106,32 @@ function createPreview(opts: Record<string, unknown> = {}) {
 }
 
 const nextFrame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+/** A dimension setter rebuilds the geometry after a debounce, not on the spot */
+const rebuilt = async () => {
+  await new Promise((resolve) => setTimeout(resolve, ObjectsManager.rebuildDebounce));
+  await nextFrame();
+};
 
 /**
  * Renders the file and reports the dimensions the extrusion geometry was
  * actually built with -- the far end of the chain.
  */
 async function render(preview: GCodePreview, src: string): Promise<{ width: number; height: number }> {
+  return built(preview, () => preview.processGCode(src), nextFrame);
+}
+
+/**
+ * Reports the dimensions of the extrusion geometry built in response to
+ * `change` -- loading a file, or a setter asking for a rebuild.
+ */
+async function built(
+  preview: GCodePreview,
+  change: () => void,
+  settled: () => Promise<unknown> = rebuilt
+): Promise<{ width: number; height: number }> {
   const spy = vi.spyOn(Path.prototype, 'geometry');
-  preview.processGCode(src);
-  await nextFrame();
+  change();
+  await settled();
 
   const extrusions = spy.mock.results
     .map((result, index) => ({ path: spy.mock.instances[index] as Path, geometry: result.value as ExtrusionGeometry }))
@@ -165,11 +182,30 @@ describe('extrusion dimension resolution', () => {
     });
   });
 
+  test('an explicit undefined resolves like an option that was never passed', async () => {
+    const src = gcode({ announce: false, derivable: true });
+
+    expect(await render(preview({ extrusionWidth: undefined, lineHeight: undefined }), src)).toEqual(DERIVED);
+  });
+
+  test('each dimension resolves on its own', async () => {
+    const src = gcode({ announce: false, derivable: true });
+
+    expect(await render(preview({ extrusionWidth: SUPPLIED.width }), src)).toEqual({
+      width: SUPPLIED.width,
+      height: DERIVED.height
+    });
+    // the supplied height is a rendering choice: the width is still the one
+    // the file's own Z step implies, as it would be with nothing supplied
+    expect(await render(preview({ lineHeight: SUPPLIED.height }), src)).toEqual({
+      width: DERIVED.width,
+      height: SUPPLIED.height
+    });
+  });
+
   test('a supplied value still outranks a derived one after clear()', async () => {
-    // clear() rebuilds the Job, so it has to re-state that the caller supplied
-    // these; a Job built without them derives instead, which does not merely
-    // lose a fallback -- it inverts the chain. The demo calls clear() before
-    // every file it loads, so this is the normal path, not an edge case.
+    // The demo calls clear() before every file it loads, so this is the normal
+    // path, not an edge case.
     const src = gcode({ announce: false, derivable: true });
     const loaded = preview({ extrusionWidth: SUPPLIED.width, lineHeight: SUPPLIED.height });
 
@@ -196,16 +232,66 @@ describe('extrusion dimension resolution', () => {
     expect(await render(preview(), src)).toEqual(BUILT_IN);
   });
 
-  test('the runtime setter reaches the fallback but cannot re-enable deriving', async () => {
-    // Setting the option at construction suppresses the derivation; setting it
-    // afterwards is only the render fallback. The two are not interchangeable,
-    // which is worth pinning so the asymmetry is a decision and not a surprise.
+  // The option means the same thing whenever it is set: these pin that the
+  // constructor and the runtime setter are interchangeable, in both directions
+  // (docs/decisions/0001-explicit-undefined-means-unset.md).
+
+  test('clearing the option at runtime brings the derived dimensions back', async () => {
     const src = gcode({ announce: false, derivable: true });
+    const loaded = preview({ extrusionWidth: SUPPLIED.width, lineHeight: SUPPLIED.height });
+    expect(await render(loaded, src)).toEqual(SUPPLIED);
+
+    const cleared = await built(loaded, () => {
+      loaded.sceneManager.extrusionWidth = undefined;
+      loaded.sceneManager.lineHeight = undefined;
+    });
+
+    expect(cleared).toEqual(DERIVED);
+  });
+
+  test('an option cleared at runtime stays cleared for the next file', async () => {
+    const src = gcode({ announce: false, derivable: true });
+    const loaded = preview({ extrusionWidth: SUPPLIED.width, lineHeight: SUPPLIED.height });
+    loaded.sceneManager.extrusionWidth = undefined;
+    loaded.sceneManager.lineHeight = undefined;
+
+    loaded.clear();
+
+    expect(await render(loaded, src)).toEqual(DERIVED);
+  });
+
+  test('clearing the option at runtime leaves the built-in default where nothing was derivable', async () => {
+    const src = gcode({ announce: false, derivable: false });
+    const loaded = preview({ extrusionWidth: SUPPLIED.width, lineHeight: SUPPLIED.height });
+    expect(await render(loaded, src)).toEqual(SUPPLIED);
+
+    const cleared = await built(loaded, () => {
+      loaded.sceneManager.extrusionWidth = undefined;
+      loaded.sceneManager.lineHeight = undefined;
+    });
+
+    expect(cleared).toEqual(BUILT_IN);
+  });
+
+  test('setting the option at runtime outranks the derived dimensions', async () => {
+    const src = gcode({ announce: false, derivable: true });
+    const loaded = preview();
+    expect(await render(loaded, src)).toEqual(DERIVED);
+
+    const set = await built(loaded, () => {
+      loaded.sceneManager.extrusionWidth = SUPPLIED.width;
+      loaded.sceneManager.lineHeight = SUPPLIED.height;
+    });
+
+    expect(set).toEqual(SUPPLIED);
+  });
+
+  test('setting the option at runtime still yields to the announced dimensions', async () => {
+    const src = gcode({ announce: true, derivable: true });
     const loaded = preview();
     loaded.sceneManager.extrusionWidth = SUPPLIED.width;
     loaded.sceneManager.lineHeight = SUPPLIED.height;
 
-    // the path carries derived dimensions of its own, so the fallback never applies
-    expect(await render(loaded, src)).toEqual(DERIVED);
+    expect(await render(loaded, src)).toEqual(ANNOUNCED);
   });
 });

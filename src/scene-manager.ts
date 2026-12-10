@@ -52,7 +52,9 @@ export type SceneManagerOptions = {
   lineWidth?: number;
   /**
    * Height of extruded lines, for points whose height the slicer metadata did
-   * not announce (`;HEIGHT:` comments always win per point; built-in default 0.2)
+   * not announce (`;HEIGHT:` comments always win per point). Left unset, the
+   * height derived from the moves applies, and the built-in 0.2 where none
+   * could be derived.
    */
   lineHeight?: number;
   /** Minimum layer height threshold */
@@ -71,7 +73,9 @@ export type SceneManagerOptions = {
   disableGradient?: boolean;
   /**
    * Width of extruded material, for points whose width the slicer metadata did
-   * not announce (`;WIDTH:` comments always win per point; built-in default 0.6)
+   * not announce (`;WIDTH:` comments always win per point). Left unset, the
+   * width derived from the moves applies, and the built-in 0.6 where none
+   * could be derived.
    */
   extrusionWidth?: number;
   /** Render paths as 3D tubes instead of lines */

@@ -94,7 +94,7 @@ The main options accepted by `new GCodePreview({ ... })` (see the
 - `buildVolume` — renders the build volume (see below)
 - colors: `backgroundColor`, `extrusionColor`, `travelColor`, `topLayerColor`, `lastSegmentColor`, `boundingBoxColor`
 - render toggles: `renderExtrusion`, `renderTravel`, `renderTubes`, `disableGradient`
-- geometry: `lineWidth`, `lineHeight`, `extrusionWidth` — per-point dimensions from `;WIDTH:` / `;HEIGHT:` slicer comments always win (adaptive layer height renders correctly); `lineHeight` / `extrusionWidth` fill in for points without them, and built-in defaults (0.6 width / 0.2 height) apply last
+- geometry: `lineWidth`, `lineHeight`, `extrusionWidth` — per-point dimensions from `;WIDTH:` / `;HEIGHT:` slicer comments always win (adaptive layer height renders correctly); `lineHeight` / `extrusionWidth` fill in for points without them, dimensions derived from the moves apply while those are unset, and built-in defaults (0.6 width / 0.2 height) apply last. Assigning `undefined` to `lineHeight` or `extrusionWidth` at runtime resets it, exactly as if the option had never been passed (`lineWidth` only accepts a number)
 - layer range: `startLayer`, `endLayer`
 - camera: `orthographic`, `initialCameraPosition`
 - streaming: `liveRenderInterval` (throttles progressive rendering)
@@ -150,7 +150,8 @@ each move. A dimension change does not split the path: each point keeps the
 dimensions it was added under, so the tube tapers from the old dimensions to
 the new ones over the one segment where the change happens. Dimensions resolve
 per point: the slicer-announced value wins, the `lineHeight` /
-`extrusionWidth` options fill in for points without one, and the built-in
+`extrusionWidth` options fill in for points without one, the dimensions
+derived from the moves apply while those options are unset, and the built-in
 defaults (0.6 width / 0.2 height) apply last.
 
 ### Multi-color support

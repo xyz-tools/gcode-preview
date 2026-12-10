@@ -733,8 +733,11 @@ describe('.deriveMoveDimensions', () => {
     expect(dims.width).toEqual(0.45);
   });
 
-  test('a width supplied through the public API is not derived over', () => {
-    const job = new Job({ extrusionWidth: 0.6 });
+  test('dimensions supplied through the public API do not change what is derived', () => {
+    // The renderer ranks a supplied dimension above the derived one; the path
+    // has to carry what the file implies either way, or clearing the option
+    // later would have nothing to fall back to.
+    const job = new Job({ extrusionWidth: 0.6, lineHeight: 0.3 });
     job.metadata = { thumbnails: {} };
     job.state.x = 0;
     job.state.y = 0;
@@ -742,22 +745,29 @@ describe('.deriveMoveDimensions', () => {
 
     job.deriveMoveDimensions({ x: 10, y: 0, z: 0.2 }, eFor(0.4, 0.2, 10));
 
-    // the height still derives; only the supplied dimension is left alone
-    expect(dimsOf(job).height).toEqual(0.2);
-    expect(dimsOf(job).width).toBeUndefined();
+    expect(dimsOf(job)).toEqual({ width: 0.4, height: 0.2 });
   });
 
-  test('a height supplied through the public API still feeds the width derivation', () => {
-    const job = new Job({ lineHeight: 0.3 });
+  test('marks the dimensions a path carries as derived or announced', () => {
+    const job = new Job();
     job.metadata = { thumbnails: {} };
     job.state.x = 0;
     job.state.y = 0;
-    job.state.z = 0.3;
+    job.state.z = 0.2;
 
-    job.deriveMoveDimensions({ x: 10, y: 0, z: 0.3 }, eFor(0.5, 0.3, 10));
+    const before = job.breakPath(PathType.Extrusion);
+    job.deriveMoveDimensions({ x: 10, y: 0, z: 0.2 }, eFor(0.4, 0.2, 10));
+    const path = job.breakPath(PathType.Extrusion);
+    const derived = [path.extrusionWidthIsDerived, path.lineHeightIsDerived];
+    job.state.extrusionWidth = 0.45;
+    const continued = job.continuePath(PathType.Extrusion);
 
-    expect(dimsOf(job).height).toBeUndefined();
-    expect(dimsOf(job).width).toEqual(0.5);
+    // nothing known yet is not "derived": there is no value to outrank
+    expect([before.extrusionWidthIsDerived, before.lineHeightIsDerived]).toEqual([false, false]);
+    expect(derived).toEqual([true, true]);
+    // the announcement is folded into the same path, for the points from here on
+    expect(continued).toBe(path);
+    expect([continued.extrusionWidthIsDerived, continued.lineHeightIsDerived]).toEqual([false, true]);
   });
 
   test('derives by default, without the metadata asking for it', () => {

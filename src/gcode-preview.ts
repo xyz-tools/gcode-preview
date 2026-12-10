@@ -133,10 +133,7 @@ export class GCodePreview {
     this.interpreter = new Interpreter({ arcChordTolerance: opts.arcChordTolerance });
     this._parser = this.createParser();
     this.job = new Job({
-      minLayerThreshold: this.opts.minLayerThreshold,
-      // a dimension the caller asked for is not derived from the moves
-      extrusionWidth: this.opts.extrusionWidth,
-      lineHeight: this.opts.lineHeight
+      minLayerThreshold: this.opts.minLayerThreshold
     });
     this._sceneManager = this.createSceneManager();
 
@@ -149,10 +146,7 @@ export class GCodePreview {
   clear(): void {
     this._parser = this.createParser();
     this.job = new Job({
-      minLayerThreshold: this.opts.minLayerThreshold,
-      // a dimension the caller asked for is not derived from the moves
-      extrusionWidth: this.opts.extrusionWidth,
-      lineHeight: this.opts.lineHeight
+      minLayerThreshold: this.opts.minLayerThreshold
     });
     this.sceneManager.clear();
     this.sceneManager.job = this.job;

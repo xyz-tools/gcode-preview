@@ -52,19 +52,19 @@ export class ObjectsManager {
 
   lineWidth: number;
   /**
-   * Height of the extruded line for paths that carry none of their own.
+   * Height of the extruded line for points the slicer announced none for.
    * @remarks
-   * A path's own height (from slicer `;HEIGHT:` metadata) always wins; this
-   * fills in for paths without one, and the built-in 0.2 fills in when this
-   * is unset too.
+   * A height from slicer `;HEIGHT:` metadata always wins; this fills in
+   * elsewhere. While it is unset the height derived from the moves applies,
+   * and the built-in 0.2 where none could be derived.
    */
   lineHeight?: number;
   /**
-   * Width of extruded material for paths that carry none of their own.
+   * Width of extruded material for points the slicer announced none for.
    * @remarks
-   * A path's own width (from slicer `;WIDTH:` metadata) always wins; this
-   * fills in for paths without one, and the built-in 0.6 fills in when this
-   * is unset too.
+   * A width from slicer `;WIDTH:` metadata always wins; this fills in
+   * elsewhere. While it is unset the width derived from the moves applies,
+   * and the built-in 0.6 where none could be derived.
    */
   extrusionWidth?: number;
   renderTubes = true;
