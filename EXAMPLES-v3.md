@@ -3,12 +3,12 @@
 Runnable snippets for the things people most often want from `gcode-preview`
 **3.0**. Every option below is optional — each snippet notes the default it
 overrides, so this page doubles as a description of what plain
-`new GCodePreview({ canvas })` already gives you.
+`new GCodePreview({ canvas })` already gives you. Most sections also show a
+picture of what the option looks like.
 
 Still on 2.x? The API has a different shape there: see
 [EXAMPLES-v2.md](EXAMPLES-v2.md).
 
-For pictures of what these options look like, see [FEATURES.md](FEATURES.md).
 For the full reference, see the [API docs](https://gcode-preview.web.app/docs/).
 
 ## Contents
@@ -23,6 +23,7 @@ For the full reference, see the [API docs](https://gcode-preview.web.app/docs/).
 - [Extrusion dimensions](#extrusion-dimensions)
 - [Layer range and a slider](#layer-range-and-a-slider)
 - [Travel moves](#travel-moves)
+- [CNC and laser toolpaths](#cnc-and-laser-toolpaths)
 - [Bounding box](#bounding-box)
 - [Camera](#camera)
 - [Arcs (G2/G3)](#arcs-g2g3)
@@ -112,39 +113,40 @@ new GCodePreview({
 });
 ```
 
+`smallGrid: true` adds a 1 mm grid under the default 10 mm one, which helps
+when you're judging the size of small parts.
+
+<img src="media/buildvolume-1.png" width="49%" alt="A build volume box with the default 10 mm grid"> <img src="media/buildvolume-2.png" width="49%" alt="The same build volume with the fine 1 mm grid added">
+
 ## Colors
 
-Anything three.js accepts works: a CSS name, a hex number, or a `Color`.
+Anything three.js accepts works: a CSS name, a hex number, or a three.js `Color`.
 
 ```js
 new GCodePreview({
   canvas,
   backgroundColor: 0xe0e0e0,  // default: 0xe0e0e0 (light grey)
-  extrusionColor: 'hotpink',  // default: 'hotpink'
+  extrusionColor: 'blue',  // default: 'hotpink'
   topLayerColor: '#ffffff',   // default: undefined — top layer uses extrusionColor
   lastSegmentColor: '#ff3b30' // default: undefined — last segment uses extrusionColor
 });
 ```
 
-`topLayerColor` and `lastSegmentColor` are what make "where is the print right
-now" readable; they only stand out when the view stops short of the last layer.
+`topLayerColor` paints the last visible layer and `lastSegmentColor` paints the
+very last extrusion on it. Together they show exactly where the nozzle is in
+the print — they only stand out when the view stops short of the last layer.
 
-By default each layer is shaded slightly differently, which gives the model some
-depth. Turn that off for flat, uniform color:
+<img src="media/highlight.png" width="60%" alt="A cat model stopped mid-print, with the top layer in white and the last segment in red">
 
-```js
-new GCodePreview({
-  canvas,
-  disableGradient: true   // default: false
-});
-```
+
 
 ## Multi-tool / multi-color
 
 Pass an array and the index maps to the tool: `extrusionColor[0]` is `T0`,
-`extrusionColor[1]` is `T1`, and so on up to `T7`. A tool with no entry falls
-back to the last color in the array (hotpink if the array is empty), and warns
-once per tool index in the console.
+`extrusionColor[1]` is `T1`, and so on up to `T7`. Tool changes in the G-code
+(`T0`, `T1`, …) pick the color by index. A tool with no entry falls back to the
+last color in the array (hotpink if the array is empty), and warns once per
+tool index in the console.
 
 ```js
 new GCodePreview({
@@ -152,6 +154,8 @@ new GCodePreview({
   extrusionColor: ['#4a9c3f', '#e0a030']
 });
 ```
+
+<img src="media/multicolor-1.png" width="49%" alt="Two-color tree frog, front three-quarter view"> <img src="media/multicolor-2.png" width="49%" alt="Two-color tree frog seen from above">
 
 Colors can be swapped at runtime; the setter re-renders by itself.
 
@@ -161,7 +165,7 @@ preview.sceneManager.extrusionColor = ['indigo', 'lime'];
 
 ## Tubes or lines
 
-Extrusions are drawn as volumetric tubes. Flat lines are much cheaper, which
+Extrusions are drawn as volumetric tubes by default. Flat lines are much cheaper, which
 matters on very large files or weak GPUs.
 
 ```js
@@ -171,6 +175,9 @@ new GCodePreview({
 });
 ```
 
+<img src="media/tubes-lines.png" width="49%" alt="3DBenchy drawn as flat lines"> <img src="media/tubes-tubes.png" width="49%" alt="3DBenchy drawn as extrusion tubes">
+
+### Line thinkness
 Line thickness is a separate option, and only applies to the line renderer:
 
 ```js
@@ -181,6 +188,21 @@ new GCodePreview({
 });
 ```
 
+### Gradient shading
+
+Lines are shaded slightly differently per layer, which gives a flat render some
+depth. `disableGradient` turns that off (it applies to line rendering only —
+tubes are never gradient-shaded):
+
+```js
+new GCodePreview({
+  canvas,
+  renderTubes: false,
+  disableGradient: true   // default: false — per-layer shading on lines
+});
+```
+
+### Toggle extrusion
 Extrusions can also be hidden entirely, which is mostly useful when you only
 care about travel moves:
 
@@ -222,6 +244,8 @@ new GCodePreview({
 });
 ```
 
+<img src="media/layers-full.png" width="49%" alt="A vase rendered in full"> <img src="media/layers-range.png" width="49%" alt="The same vase clipped to its lower layers">
+
 At runtime they live on the scene manager, and assigning either re-renders:
 
 ```js
@@ -250,7 +274,8 @@ new GCodePreview({
 ## Travel moves
 
 Travels are hidden by default, since on a normal print they bury the model in a
-hairball.
+hairball. Turn them on when you're hunting for stringing or wondering why a
+print takes so long.
 
 ```js
 new GCodePreview({
@@ -259,6 +284,27 @@ new GCodePreview({
   travelColor: '#30d158'  // default: 0x990000 (dark red)
 });
 ```
+
+<img src="media/travel-off.png" width="49%" alt="A cat model with travel moves hidden"> <img src="media/travel-on.png" width="49%" alt="The same model with travel moves drawn in green">
+
+## CNC and laser toolpaths
+
+G-code that never extrudes still renders. With `renderTravel: true` the whole
+toolpath is visible, so CNC jobs, laser cuts and pen plots work the same way a
+print does. v3 also interprets the commands these files lean on and 2.x
+ignored — `G20`/`G21` for units, `G28` for homing, `G92` for setting position,
+and the `G31`/`G38.x` probe family — so the toolpath lands where the machine
+would put it.
+
+```js
+new GCodePreview({
+  canvas,
+  renderTravel: true,
+  travelColor: '#30d158'
+});
+```
+
+<img src="media/cnc-easel.png" width="49%" alt="A CNC engraving toolpath spelling CKC"> <img src="media/cnc-mach3.png" width="49%" alt="A Mach3 CNC toolpath">
 
 ## Bounding box
 
@@ -272,10 +318,13 @@ new GCodePreview({
 });
 ```
 
+<img src="media/boundingbox.png" width="60%" alt="A cat model inside a pink bounding box">
+
 ## Camera
 
 The camera is perspective by default. Orthographic drops the perspective
-distortion, which makes dimensions comparable across the model.
+distortion: parallel lines stay parallel, which makes dimensions comparable
+across the model and is what you want for lining a part up against the plate.
 
 ```js
 new GCodePreview({
@@ -285,14 +334,16 @@ new GCodePreview({
 });
 ```
 
+<img src="media/camera-perspective.png" width="49%" alt="A cat on the build plate through the perspective camera, the grid lines converging towards the back"> <img src="media/camera-orthographic.png" width="49%" alt="The same scene through the orthographic camera, every grid cell the same size">
+
 Orbit, pan and zoom are wired up for you — the preview owns an OrbitControls
 instance on `preview.sceneManager.controls`.
 
 ## Arcs (G2/G3)
 
-Arcs are tessellated into straight segments. The tolerance is the largest
-allowed deviation, in mm, between what is drawn and the true arc: smaller is
-rounder and heavier.
+Arcs are interpolated into segments rather than skipped or flattened into
+chords you can see. The tolerance is the largest allowed deviation, in mm,
+between what is drawn and the true arc: smaller is rounder and heavier.
 
 ```js
 new GCodePreview({
@@ -300,6 +351,11 @@ new GCodePreview({
   arcChordTolerance: 0.01   // default: 0.05 (mm)
 });
 ```
+
+A single layer of a screw thread, seen straight down through the orthographic
+camera — the curves are all `G2`/`G3` moves:
+
+<img src="media/arcs-topdown.png" width="60%" alt="Top-down orthographic view of one layer of a screw thread, its concentric arc passes drawn as curves">
 
 ## Drag and drop
 
