@@ -9,41 +9,51 @@ still on 2.x). For the full option reference, see the
 
 ---
 
-## Multi-colour / multi-tool prints
+## Multi-color / multi-tool prints
 
-Pass an array to `extrusionColor` and each tool gets its own colour. Tool
-changes in the G-code (`T0`, `T1`, …) pick the colour by index, so a two-colour
-print comes out as two colours without any extra bookkeeping.
+Pass an array to
+[`extrusionColor`](https://gcode-preview.web.app/docs/interfaces/gcode-preview.GCodePreviewOptions.html#extrusioncolor)
+and each tool gets its own color. Tool changes in the G-code (`T0`, `T1`, …)
+pick the color by index.
 
 ```js
-extrusionColor: ['#4a9c3f', '#e0a030']
+const preview = new GCodePreview({
+  canvas,
+  extrusionColor: ['#4a9c3f', '#e0a030']
+});
 ```
 
-<img src="media/multicolor-1.png" width="49%" alt="Two-colour tree frog, front three-quarter view"> <img src="media/multicolor-2.png" width="49%" alt="Two-colour tree frog seen from above">
+<img src="media/multicolor-1.png" width="49%" alt="Two-color tree frog, front three-quarter view"> <img src="media/multicolor-2.png" width="49%" alt="Two-color tree frog seen from above">
 
 ---
 
 ## Extrusion geometry: tubes vs lines
 
-**Changed in v3**
-
-`renderTubes: false` draws each extrusion as a flat line — fast, and fine for a
-quick look at the toolpath. `renderTubes: true` (the default) builds real
-extrusion-shaped geometry from the nozzle width and layer height, so the print
-looks like the object it will become.
+[`renderTubes`](https://gcode-preview.web.app/docs/interfaces/gcode-preview.GCodePreviewOptions.html#rendertubes)
+`false` draws each extrusion as a flat line — fast, and fine for a quick look
+at the toolpath. `true` (the default) builds real extrusion-shaped geometry
+from the nozzle width and layer height, so the print looks like the object it
+will become.
 
 ```js
-renderTubes: true   // extrusion-shaped geometry (default)
-renderTubes: false  // flat lines
+const preview = new GCodePreview({
+  canvas,
+  renderTubes: false  // default: true — extrusion-shaped geometry
+});
 ```
 
 Lines are shaded slightly differently per layer, which gives a flat render some
-depth. `disableGradient` turns that off (it applies to line rendering only —
-tubes are never gradient-shaded):
+depth.
+[`disableGradient`](https://gcode-preview.web.app/docs/interfaces/gcode-preview.GCodePreviewOptions.html#disablegradient)
+turns that off (it applies to line rendering only — tubes are never
+gradient-shaded):
 
 ```js
-disableGradient: false  // per-layer shading (default)
-disableGradient: true   // one flat colour
+const preview = new GCodePreview({
+  canvas,
+  renderTubes: false,
+  disableGradient: true  // default: false — per-layer shading on lines
+});
 ```
 
 <img src="media/tubes-lines.png" width="49%" alt="3DBenchy drawn as flat lines"> <img src="media/tubes-tubes.png" width="49%" alt="3DBenchy drawn as extrusion tubes">
@@ -53,11 +63,16 @@ disableGradient: true   // one flat colour
 ## Arc moves (G2 / G3)
 
 Arcs are interpolated into segments rather than skipped or flattened into
-chords you can see. `arcChordTolerance` controls how closely the interpolation
-follows the true arc — smaller means smoother and more segments.
+chords you can see.
+[`arcChordTolerance`](https://gcode-preview.web.app/docs/interfaces/gcode-preview.GCodePreviewOptions.html#arcchordtolerance)
+controls how closely the interpolation follows the true arc — smaller means
+smoother and more segments.
 
 ```js
-arcChordTolerance: 0.05 // mm, the default
+const preview = new GCodePreview({
+  canvas,
+  arcChordTolerance: 0.05  // mm, the default
+});
 ```
 
 A single layer of a screw thread, seen straight down through the orthographic
@@ -69,11 +84,22 @@ camera — the curves are all `G2`/`G3` moves:
 
 ## Layer range
 
-**Changed in v3**
+[`startLayer`](https://gcode-preview.web.app/docs/interfaces/gcode-preview.GCodePreviewOptions.html#startlayer)
+and
+[`endLayer`](https://gcode-preview.web.app/docs/interfaces/gcode-preview.GCodePreviewOptions.html#endlayer)
+clip the render to a slice of the print:
 
-`startLayer` and `endLayer` clip the render to a slice of the print. Both are
-plain setters that re-render on assignment, so wiring them to a slider is a
-two-line job.
+```js
+const preview = new GCodePreview({
+  canvas,
+  startLayer: 1,
+  endLayer: 120
+});
+```
+
+Both are also plain setters on the scene manager that re-render on assignment
+(see
+[`SceneManager.startLayer`](https://gcode-preview.web.app/docs/classes/scene-manager.SceneManager.html#startlayer)):
 
 ```js
 preview.sceneManager.startLayer = 1;
@@ -86,13 +112,18 @@ preview.sceneManager.endLayer = 120;
 
 ## Top layer and last segment highlight
 
-`topLayerColor` paints the last visible layer, and `lastSegmentColor` paints the
-very last extrusion on it. Together they show exactly where the nozzle is in the
-print — which is what makes the layer slider readable.
+[`topLayerColor`](https://gcode-preview.web.app/docs/interfaces/gcode-preview.GCodePreviewOptions.html#toplayercolor)
+paints the last visible layer, and
+[`lastSegmentColor`](https://gcode-preview.web.app/docs/interfaces/gcode-preview.GCodePreviewOptions.html#lastsegmentcolor)
+paints the very last extrusion on it. Together they show exactly where the
+nozzle is in the print.
 
 ```js
-topLayerColor: '#ffffff',
-lastSegmentColor: '#ff3b30'
+const preview = new GCodePreview({
+  canvas,
+  topLayerColor: '#ffffff',
+  lastSegmentColor: '#ff3b30'
+});
 ```
 
 <img src="media/highlight.png" width="60%" alt="A cat model stopped mid-print, with the top layer in white and the last segment in red">
@@ -101,13 +132,18 @@ lastSegmentColor: '#ff3b30'
 
 ## Travel moves
 
-Travel moves are off by default — they add a lot of lines for something most
-people don't want to see. Turn them on when you're hunting for stringing or
-wondering why a print takes so long.
+Travel moves are off by default. Turn on
+[`renderTravel`](https://gcode-preview.web.app/docs/interfaces/gcode-preview.GCodePreviewOptions.html#rendertravel)
+(and pick a
+[`travelColor`](https://gcode-preview.web.app/docs/interfaces/gcode-preview.GCodePreviewOptions.html#travelcolor))
+when you're hunting for stringing or wondering why a print takes so long.
 
 ```js
-renderTravel: true,
-travelColor: '#30d158'
+const preview = new GCodePreview({
+  canvas,
+  renderTravel: true,
+  travelColor: '#30d158'
+});
 ```
 
 <img src="media/travel-off.png" width="49%" alt="A cat model with travel moves hidden"> <img src="media/travel-on.png" width="49%" alt="The same model with travel moves drawn in green">
@@ -116,15 +152,18 @@ travelColor: '#30d158'
 
 ## Build volume
 
-**Changed in v3**
-
-Give the build volume an `x`, `y` and `z` and you get a wireframe box and a
-grid at the right scale. `smallGrid: true` adds a 1 mm grid under the 10 mm
-one, which helps when you're judging the size of small parts.
+Give the
+[`buildVolume`](https://gcode-preview.web.app/docs/interfaces/gcode-preview.GCodePreviewOptions.html#buildvolume)
+an `x`, `y` and `z` and you get a wireframe box and a grid at the right scale.
+[`smallGrid`](https://gcode-preview.web.app/docs/interfaces/build-volume.BuildVolumeDef.html#smallgrid)
+adds a 1 mm grid under the 10 mm one, which helps when you're judging the size
+of small parts.
 
 ```js
-buildVolume: { x: 180, y: 180, z: 100 }
-buildVolume: { x: 180, y: 180, z: 100, smallGrid: true }
+const preview = new GCodePreview({
+  canvas,
+  buildVolume: { x: 180, y: 180, z: 100, smallGrid: true }
+});
 ```
 
 <img src="media/buildvolume-1.png" width="49%" alt="A build volume box with the default 10 mm grid"> <img src="media/buildvolume-2.png" width="49%" alt="The same build volume with the fine 1 mm grid added">
@@ -133,13 +172,14 @@ buildVolume: { x: 180, y: 180, z: 100, smallGrid: true }
 
 ## Bounding box
 
-**Added in v3**
-
-`boundingBoxColor` draws a box around the printed object — the extents of the
-job rather than the machine.
+[`boundingBoxColor`](https://gcode-preview.web.app/docs/interfaces/gcode-preview.GCodePreviewOptions.html#boundingboxcolor)
+draws a box around the printed object.
 
 ```js
-boundingBoxColor: '#ff5fa2'
+const preview = new GCodePreview({
+  canvas,
+  boundingBoxColor: '#ff5fa2'
+});
 ```
 
 <img src="media/boundingbox.png" width="60%" alt="A cat model inside a pink bounding box">
@@ -148,14 +188,16 @@ boundingBoxColor: '#ff5fa2'
 
 ## Orthographic and perspective cameras
 
-**Added in v3**
-
-`orthographic: true` swaps the perspective camera for an orthographic one.
-Parallel lines stay parallel, which is what you want for comparing dimensions
-or lining a part up against the plate.
+[`orthographic`](https://gcode-preview.web.app/docs/interfaces/gcode-preview.GCodePreviewOptions.html#orthographic):
+`true` swaps the perspective camera for an orthographic one. Parallel lines
+stay parallel, which is what you want for comparing dimensions or lining a
+part up against the plate.
 
 ```js
-orthographic: true
+const preview = new GCodePreview({
+  canvas,
+  orthographic: true  // default: false — perspective camera
+});
 ```
 
 <img src="media/camera-perspective.png" width="49%" alt="A cat on the build plate through the perspective camera, the grid lines converging towards the back"> <img src="media/camera-orthographic.png" width="49%" alt="The same scene through the orthographic camera, every grid cell the same size">
@@ -164,18 +206,20 @@ orthographic: true
 
 ## CNC and laser toolpaths
 
-**Changed in v3**
-
-G-code that never extrudes still renders. With `renderTravel: true` the whole
-toolpath is visible, so CNC jobs, laser cuts and pen plots work the same way a
-print does. v3 also interprets the commands these files lean on and 2.x ignored
-— `G20`/`G21` for units, `G28` for homing, `G92` for setting position, and the
-`G31`/`G38.x` probe family — so the toolpath lands where the machine would put
-it.
+G-code that never extrudes still renders. With
+[`renderTravel: true`](https://gcode-preview.web.app/docs/interfaces/gcode-preview.GCodePreviewOptions.html#rendertravel)
+the whole toolpath is visible, so CNC jobs, laser cuts and pen plots work the
+same way a print does. v3 also interprets the commands these files lean on and
+2.x ignored — `G20`/`G21` for units, `G28` for homing, `G92` for setting
+position, and the `G31`/`G38.x` probe family — so the toolpath lands where the
+machine would put it.
 
 ```js
-renderTravel: true,
-travelColor: '#30d158'
+const preview = new GCodePreview({
+  canvas,
+  renderTravel: true,
+  travelColor: '#30d158'
+});
 ```
 
 <img src="media/cnc-easel.png" width="49%" alt="A CNC engraving toolpath spelling CKC"> <img src="media/cnc-mach3.png" width="49%" alt="A Mach3 CNC toolpath">
