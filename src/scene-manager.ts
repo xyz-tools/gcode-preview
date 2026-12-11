@@ -448,17 +448,27 @@ export class SceneManager {
     this.objectsManager.setLineWidth(value);
   }
 
+  /**
+   * Height of extruded lines for points the file gives no height for. Reads
+   * `undefined` until a value is supplied; once set it can only be replaced by
+   * another number.
+   */
   get lineHeight(): number | undefined {
     return this.objectsManager.lineHeight;
   }
-  set lineHeight(value: number | undefined) {
+  set lineHeight(value: number) {
     this.objectsManager.setLineHeight(value);
   }
 
+  /**
+   * Width of extruded material for points the file gives no width for. Reads
+   * `undefined` until a value is supplied; once set it can only be replaced by
+   * another number.
+   */
   get extrusionWidth(): number | undefined {
     return this.objectsManager.extrusionWidth;
   }
-  set extrusionWidth(value: number | undefined) {
+  set extrusionWidth(value: number) {
     this.objectsManager.setExtrusionWidth(value);
   }
 

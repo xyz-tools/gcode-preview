@@ -187,6 +187,14 @@ describe('public API types', () => {
         sm.lineWidth = 2;
         sm.lineHeight = 0.2;
         sm.extrusionWidth = 0.4;
+        // The dimension setters take a number only, like lineWidth; the getters
+        // still read undefined while nothing was supplied.
+        // @ts-expect-error undefined is not assignable
+        sm.lineHeight = undefined;
+        // @ts-expect-error undefined is not assignable
+        sm.extrusionWidth = undefined;
+        expectTypeOf<SceneManager['lineHeight']>().toEqualTypeOf<number | undefined>();
+        expectTypeOf<SceneManager['extrusionWidth']>().toEqualTypeOf<number | undefined>();
         sm.startLayer = 1;
         sm.endLayer = 10;
         sm.singleLayerMode = true;

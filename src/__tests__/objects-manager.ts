@@ -943,7 +943,6 @@ describe('ObjectsManager', () => {
     test.each([
       ['setLineWidth', () => manager.setLineWidth(2)],
       ['setLineHeight', () => manager.setLineHeight(0.5)],
-      ['setLineHeight back to per-path', () => manager.setLineHeight(undefined)],
       ['setExtrusionWidth', () => manager.setExtrusionWidth(1.2)],
       ['setRenderTubes', () => manager.setRenderTubes(false)]
     ])('%s asks for a rebuild', (_name, change) => {

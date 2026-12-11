@@ -311,13 +311,13 @@ export class ObjectsManager {
     this.requestRebuild();
   }
 
-  setLineHeight(value: number | undefined) {
+  setLineHeight(value: number) {
     if (value === this.lineHeight) return;
     this.lineHeight = value;
     this.requestRebuild();
   }
 
-  setExtrusionWidth(value: number | undefined) {
+  setExtrusionWidth(value: number) {
     if (value === this.extrusionWidth) return;
     this.extrusionWidth = value;
     this.requestRebuild();
