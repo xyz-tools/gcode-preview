@@ -112,6 +112,15 @@ export type Metadata = {
   /** Extrusion dimension changes from `;WIDTH:` / `;HEIGHT:` comments, in line order */
   extrusionDimensions?: ExtrusionDimensionMetadata[];
   slicerName?: string;
+  /**
+   * Set to `false` when the detected dialect's E values cannot be read as
+   * filament lengths, so per-path dimensions must not be derived from the
+   * moves. Absent means derive, which is the default for every dialect
+   * (see `Job.deriveMoveDimensions`)
+   */
+  deriveExtrusionDimensions?: boolean;
+  /** Filament diameter in millimeters announced by header comments, when known */
+  filamentDiameter?: number;
 };
 
 /**
@@ -158,9 +167,9 @@ export class Parser {
    * parses append to this, so it spans the whole input rather than just the
    * most recent chunk.
    *
-   * String input is split on `'\n'`, so input ending in a newline yields one
-   * final empty line here. That is the split's honest answer and is
-   * deliberately not filtered out.
+   * String input is split on `'\n'`, where a newline terminates a line: input
+   * ending in a newline does not yield a final empty line here, matching what
+   * a streamed parse of the same bytes records. Mid-file blank lines are kept.
    */
   lines: string[] = [];
 
@@ -179,13 +188,29 @@ export class Parser {
    * How many lines have been parsed, counting every call.
    * @remarks
    * Tracked whether or not the lines themselves are kept. Counts exactly what
-   * `lines` would hold, so a trailing newline contributes one final empty
-   * line.
+   * `lines` would hold: a trailing newline terminates the last line rather
+   * than contributing an empty one, so whole-string and streamed parses of
+   * the same bytes agree.
    */
   lineCount = 0;
 
   /** Whether to retain source lines on `lines` */
   private readonly keepLines: boolean;
+
+  /**
+   * The first comments of the file, kept across chunks.
+   * @remarks
+   * Slicer identification can land on a later chunk than the header it needs
+   * to read: a streamed parse may see `;FLAVOR:Griffin` in one chunk and the
+   * `;Generated with Cura` that identifies the slicer in the next. Header
+   * questions (slicer name, filament diameter, whether to derive dimensions)
+   * are asked against this sample rather than the identifying chunk alone, so
+   * streamed and one-shot parses answer them identically.
+   */
+  private headerComments: GCodeCommand[] = [];
+
+  /** How many leading comments `headerComments` retains */
+  private static readonly HEADER_COMMENT_SAMPLE = 200;
 
   /**
    * Creates a new Parser instance
@@ -213,7 +238,19 @@ export class Parser {
    * ```
    */
   parseGCode(input: string | string[]): ParseResult {
-    const lines = Array.isArray(input) ? input : input.split('\n');
+    let lines: string[];
+    if (Array.isArray(input)) {
+      lines = input;
+    } else {
+      lines = input.split('\n');
+      // A newline terminates a line rather than starting a new one, so a
+      // newline-terminated input must not fabricate an empty final line. This
+      // matches the streaming path, which never delivers that phantom line,
+      // keeping lineCount identical between whole-string and streamed parses
+      // of the same bytes. Mid-file blank lines still count: only the empty
+      // element after the final newline is dropped.
+      if (lines[lines.length - 1] === '') lines.pop();
+    }
     this.lineCount += lines.length;
 
     if (this.keepLines) {
@@ -227,6 +264,9 @@ export class Parser {
     const commands = this.lines2commands(lines);
 
     const comments = commands.filter((cmd) => cmd.comment);
+    if (this.headerComments.length < Parser.HEADER_COMMENT_SAMPLE) {
+      this.headerComments = this.headerComments.concat(comments).slice(0, Parser.HEADER_COMMENT_SAMPLE);
+    }
 
     // Extract thumbnails
     const thumbs = this.parseMetadata(comments).thumbnails;
@@ -238,10 +278,22 @@ export class Parser {
     // (not just comments) so parsers that read Z from G-code moves work.
     if (!this.metadataParser) {
       this.metadataParser = detectSlicer(commands);
-      // The slicer name comes from the chunk that identified the slicer -- a
-      // later chunk may contain layer comments but not the header.
+      // Header questions are asked against the retained header sample, not the
+      // identifying chunk: a streamed parse can identify the slicer on a chunk
+      // that no longer holds the ;FLAVOR: line the diameter and the derivation
+      // flag are read from, which made those answers depend on chunk size.
       if (this.metadataParser) {
-        this.metadata.slicerName = this.metadataParser.detectSlicerName(comments);
+        this.metadata.slicerName = this.metadataParser.detectSlicerName(this.headerComments);
+        // Only the opt-out is recorded: deriving is the default, so a job with
+        // no metadata at all still derives, and the flag never flips on
+        // mid-stream when a later chunk finally identifies the slicer.
+        if (!this.metadataParser.derivesExtrusionDimensions(this.headerComments)) {
+          this.metadata.deriveExtrusionDimensions = false;
+        }
+        const filamentDiameter = this.metadataParser.parseFilamentDiameter(this.headerComments);
+        if (filamentDiameter !== undefined) {
+          this.metadata.filamentDiameter = filamentDiameter;
+        }
       }
     }
     const slicerMetadata = parseSlicerMetadata(commands, this.metadataParser);
@@ -302,7 +354,8 @@ export class Parser {
    *
    * @param line - Single line of G-code to parse
    * @param keepComments - Whether to preserve comments in the parsed command (default: true)
-   * @returns Parsed GCodeCommand object or null if line is empty/invalid
+   * @returns Parsed GCodeCommand object; an empty or comment-only line yields
+   *   a command with an empty `gcode`
    *
    * @remarks
    * This method handles the parsing of individual G-code lines, including:
@@ -315,7 +368,7 @@ export class Parser {
    * const cmd = parser.parseCommand('G1 X100 Y100 F1000 ; Move to position');
    * ```
    */
-  parseCommand(line: string, keepComments = true): GCodeCommand | null {
+  parseCommand(line: string, keepComments = true): GCodeCommand {
     const input = line.trim();
     const firstSemicolon = input.indexOf(';');
     const cmd = firstSemicolon < 0 ? input : input.slice(0, firstSemicolon);

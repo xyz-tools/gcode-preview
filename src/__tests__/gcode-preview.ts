@@ -175,6 +175,34 @@ describe('GCodePreview', () => {
       });
     });
 
+    describe('executeCommands', () => {
+      it('is publicly callable and executes the commands into the current job', () => {
+        const commands = ['G0 X0 Y0', 'G1 X10 Y10'] as unknown as Parameters<GCodePreview['executeCommands']>[0];
+
+        preview.executeCommands(commands);
+
+        expect(mockInterpreter.execute).toHaveBeenCalledWith(commands, mockJob);
+        expect(mockSceneManager.render).not.toHaveBeenCalled();
+        expect(mockSceneManager.renderAnimated).not.toHaveBeenCalled();
+      });
+
+      it('feeds the same job on every call and announces each update', () => {
+        // the accumulation itself (resume/finish around each batch) is pinned
+        // with real objects in ingestion-equivalence.ts; here we pin that the
+        // preview always hands the interpreter its one current job
+        const onJobUpdated = vi.fn();
+        preview.onJobUpdated = onJobUpdated;
+
+        preview.executeCommands([]);
+        preview.executeCommands([]);
+
+        expect(mockInterpreter.execute).toHaveBeenNthCalledWith(1, [], mockJob);
+        expect(mockInterpreter.execute).toHaveBeenNthCalledWith(2, [], mockJob);
+        expect(onJobUpdated).toHaveBeenCalledTimes(2);
+        expect(onJobUpdated).toHaveBeenCalledWith(mockJob);
+      });
+    });
+
     describe('processGCodeStream', () => {
       it('should parse and execute gcode with default render option', async () => {
         const gcode = 'G0 X0 Y0';
@@ -205,6 +233,21 @@ describe('GCodePreview', () => {
         await preview.processGCodeStream('G0 X0 Y0');
 
         expect(renderDone).toBe(true);
+      });
+
+      it('does not render the replacement job when clear() supersedes a streaming load', async () => {
+        const stream = new ReadableStream({ start() {} });
+        vi.spyOn(preview, 'readStream').mockImplementation(async () => {
+          vi.mocked(Job).mockImplementationOnce(function () {
+            return { ...mockJob };
+          } as never);
+          preview.clear();
+        });
+        mockSceneManager.renderAnimated.mockClear();
+
+        await preview.processGCodeStream(stream);
+
+        expect(mockSceneManager.renderAnimated).not.toHaveBeenCalled();
       });
 
       it('should handle ReadableStream', async () => {
@@ -411,10 +454,82 @@ describe('GCodePreview', () => {
       await preview.readStream(stream);
 
       expect(preview.parser.parseGCode).toHaveBeenCalledTimes(2);
-      expect(preview.parser.parseGCode).toHaveBeenNthCalledWith(1, 'G1 X0 Y0');
-      expect(preview.parser.parseGCode).toHaveBeenNthCalledWith(2, 'G1 X10 Y10');
+      // complete chunks keep their terminating newline; the parser reads a
+      // newline as ending a line, never as starting an empty one
+      expect(preview.parser.parseGCode).toHaveBeenNthCalledWith(1, 'G1 X0 Y0\n');
+      expect(preview.parser.parseGCode).toHaveBeenNthCalledWith(2, 'G1 X10 Y10\n');
       expect(mockInterpreter.execute).toHaveBeenCalledTimes(2);
       expect(onStreamEnd).toHaveBeenCalledTimes(1);
+    });
+
+    it('should decode a stream of bytes, as fetch and File deliver it (#506)', async () => {
+      preview = new GCodePreview({ canvas: mockCanvas });
+      const onStreamEnd = vi.fn();
+      preview.onStreamEnd = onStreamEnd;
+      const encoder = new TextEncoder();
+
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode('G0 X0 Y0\nG1 X10'));
+          controller.enqueue(encoder.encode(' Y10\nG1 X20 Y20\n'));
+          controller.close();
+        }
+      });
+
+      await preview.readStream(stream);
+
+      // the same calls a stream of these chunks as strings produces
+      expect(preview.parser.parseGCode).toHaveBeenCalledTimes(2);
+      expect(preview.parser.parseGCode).toHaveBeenNthCalledWith(1, 'G0 X0 Y0\n');
+      expect(preview.parser.parseGCode).toHaveBeenNthCalledWith(2, 'G1 X10 Y10\nG1 X20 Y20\n');
+      expect(mockInterpreter.execute).toHaveBeenCalledTimes(2);
+      expect(onStreamEnd).toHaveBeenCalledTimes(1);
+    });
+
+    it('should parse the last line of a byte stream that ends mid-character', async () => {
+      preview = new GCodePreview({ canvas: mockCanvas });
+
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('G1 X10 Y10\nG1 X20 ; '));
+          // the first byte of a two-byte character, and then the stream ends
+          controller.enqueue(Uint8Array.of(0xc2));
+          controller.close();
+        }
+      });
+
+      await preview.readStream(stream);
+
+      expect(preview.parser.parseGCode).toHaveBeenCalledTimes(2);
+      expect(preview.parser.parseGCode).toHaveBeenNthCalledWith(1, 'G1 X10 Y10\n');
+      expect(preview.parser.parseGCode).toHaveBeenNthCalledWith(2, 'G1 X20 ; \uFFFD');
+    });
+
+    it('should warn once and carry on when a chunk is neither text nor bytes', async () => {
+      preview = new GCodePreview({ canvas: mockCanvas });
+      const onStreamEnd = vi.fn();
+      preview.onStreamEnd = onStreamEnd;
+      const consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue('G1 X0 Y0\n');
+          controller.enqueue({ line: 'G1 X5 Y5' });
+          controller.enqueue(42);
+          controller.enqueue('G1 X10 Y10\n');
+          controller.close();
+        }
+      });
+
+      await preview.readStream(stream);
+
+      expect(consoleWarnSpy).toHaveBeenCalledTimes(1);
+      expect(preview.parser.parseGCode).toHaveBeenCalledTimes(2);
+      expect(preview.parser.parseGCode).toHaveBeenNthCalledWith(1, 'G1 X0 Y0\n');
+      expect(preview.parser.parseGCode).toHaveBeenNthCalledWith(2, 'G1 X10 Y10\n');
+      expect(onStreamEnd).toHaveBeenCalledTimes(1);
+
+      consoleWarnSpy.mockRestore();
     });
 
     it('should handle stream with tail data', async () => {
@@ -450,9 +565,9 @@ describe('GCodePreview', () => {
       await preview.readStream(stream);
 
       // chunk 2 has no newline, so it completes nothing and is skipped rather
-      // than parsed as an empty line; the tail is flushed after the stream ends
+      // than parsed; the leftover tail is flushed after the stream ends
       expect(preview.parser.parseGCode).toHaveBeenCalledTimes(2);
-      expect(preview.parser.parseGCode).toHaveBeenNthCalledWith(1, 'G0 X0 Y0');
+      expect(preview.parser.parseGCode).toHaveBeenNthCalledWith(1, 'G0 X0 Y0\n');
       expect(preview.parser.parseGCode).toHaveBeenLastCalledWith('G1 X10 Y10');
       expect(mockInterpreter.execute).toHaveBeenCalledTimes(2);
     });

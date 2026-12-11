@@ -22,9 +22,9 @@ export const linearMove: CommandHandler = (command, job) => {
 
   // discard zero length moves
   if (x === undefined && y === undefined && z === undefined) {
-    if (e > 0) {
+    if (e !== undefined && e > 0) {
       job.stats.retractions++;
-    } else if (e < 0) {
+    } else if (e !== undefined && e < 0) {
       job.stats.deretractions++;
     } else if (f !== undefined) {
       job.stats.feedrateChanges++;
@@ -55,6 +55,10 @@ export const linearMove: CommandHandler = (command, job) => {
   // see also https://github.com/xyz-tools/gcode-preview/issues/179
   const extruded = state.applyExtrusion(e);
   const pathType = extruded > 0 ? PathType.Extrusion : PathType.Travel;
+  if (pathType === PathType.Extrusion && job.derivesAnything) {
+    // may change the dimensions, which continuePath folds into the path
+    job.deriveMoveDimensions({ x: targetX, y: targetY, z: targetZ }, extruded);
+  }
   const currentPath = job.continuePath(pathType);
 
   job.stats.recordExtrusion(extruded);

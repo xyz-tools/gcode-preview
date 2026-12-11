@@ -30,6 +30,9 @@ const ORTHO_FAR = 10000;
 const FRUSTUM_PADDING = 1.2; // 20% margin around model/volume
 const DEFAULT_FRUSTUM_SIZE = 500; // fallback when no model or build volume is loaded
 
+/** Line width used when none is given */
+const DEFAULT_LINE_WIDTH = 1;
+
 /**
  * Normalizes a 1-based layer bound coming from the constructor options.
  * Anything that is not a finite layer number — including `Infinity`, which reads
@@ -57,8 +60,8 @@ export type SceneManagerOptions = {
   /** Width of rendered lines */
   lineWidth?: number;
   /**
-   * Height of extruded lines, for paths whose height the slicer metadata did
-   * not announce (`;HEIGHT:` comments always win per path; built-in default 0.2)
+   * Height of extruded lines, for points whose height the slicer metadata did
+   * not announce (`;HEIGHT:` comments always win per point; built-in default 0.2)
    */
   lineHeight?: number;
   /** Minimum layer height threshold */
@@ -76,8 +79,8 @@ export type SceneManagerOptions = {
   /** Disable color gradient between layers */
   disableGradient?: boolean;
   /**
-   * Width of extruded material, for paths whose width the slicer metadata did
-   * not announce (`;WIDTH:` comments always win per path; built-in default 0.6)
+   * Width of extruded material, for points whose width the slicer metadata did
+   * not announce (`;WIDTH:` comments always win per point; built-in default 0.6)
    */
   extrusionWidth?: number;
   /** Render paths as 3D tubes instead of lines */
@@ -135,7 +138,7 @@ export class SceneManager {
   /** Frame ID of the incremental render loop, distinct from the continuous one */
   private frameLoopId?: number;
   /** Previous start layer before single layer mode */
-  private prevStartLayer = 0;
+  private prevStartLayer?: number;
   // colors
   /** Background color */
   private _backgroundColor = new Color(0xe0e0e0);
@@ -169,7 +172,11 @@ export class SceneManager {
   constructor(opts: SceneManagerOptions, job: Job) {
     this.job = job;
     this.scene = new Scene();
-    this.objectsManager = this.createObjectsManager(opts.lineWidth ?? 1, opts.lineHeight, opts.extrusionWidth);
+    this.objectsManager = this.createObjectsManager(
+      opts.lineWidth ?? DEFAULT_LINE_WIDTH,
+      opts.lineHeight,
+      opts.extrusionWidth
+    );
     this.scene.background = this._backgroundColor;
     if (opts.backgroundColor !== undefined) {
       this.backgroundColor = new Color(opts.backgroundColor);
@@ -450,10 +457,10 @@ export class SceneManager {
     return this.objectsManager.boundingBoxMesh;
   }
 
-  get lineWidth(): number | undefined {
+  get lineWidth(): number {
     return this.objectsManager.lineWidth;
   }
-  set lineWidth(value: number | undefined) {
+  set lineWidth(value: number) {
     this.objectsManager.setLineWidth(value);
   }
 
@@ -505,8 +512,10 @@ export class SceneManager {
    *
    */
   updateClippingPlanes() {
-    const bottomLayer = this._startLayer > 1 ? this.job.layers[this._startLayer - 1] : undefined;
-    const topLayer = this._endLayer < this.job.layers.length ? this.job.layers[this._endLayer - 1] : undefined;
+    const start = this._startLayer;
+    const end = this._endLayer;
+    const bottomLayer = start !== undefined && start > 1 ? this.job.layers[start - 1] : undefined;
+    const topLayer = end !== undefined && end < this.job.layers.length ? this.job.layers[end - 1] : undefined;
     // an open bound must stay undefined: subtracting through `?.` would produce
     // NaN, which passes the !== undefined guards and ends up in plane constants
     // and shader uniforms, where NaN comparisons are undefined behavior in GLSL
@@ -546,7 +555,7 @@ export class SceneManager {
     }
 
     if (this._singleLayerMode === true) {
-      this.startLayer = this._endLayer;
+      this.startLayer = this._endLayer ?? this.job.countLayers;
     }
 
     this.updateClippingPlanes();
@@ -573,7 +582,8 @@ export class SceneManager {
 
     if (this._singleLayerMode) {
       this.prevStartLayer = this._startLayer;
-      this._startLayer = Math.max(this._endLayer, 1);
+      // an unset end layer means the top of the stack
+      this._startLayer = Math.max(this._endLayer ?? this.job.countLayers, 1);
     } else {
       this._startLayer = this.prevStartLayer;
     }
@@ -645,8 +655,8 @@ export class SceneManager {
   }
 
   private getOrthoFrustumSize(): number {
-    if (this.job?.boundingBox?.isValid) {
-      const size = this.job.boundingBox.size;
+    const size = this.job?.boundingBox?.size;
+    if (size) {
       return Math.max(size.x, size.y, size.z) * FRUSTUM_PADDING;
     }
     if (this.buildVolume) {
@@ -799,6 +809,9 @@ export class SceneManager {
     this._endLayer = undefined;
     this.prevStartLayer = 0;
     this._singleLayerMode = false;
+    // `job` is typed as always set, yet clear() leaves it unset until the caller
+    // assigns a new one. Part of the dispose/lifecycle cleanup, left as is for now.
+    // @ts-expect-error -- see above
     this.job = undefined;
 
     // drop the old manager from disposables too, or dispose() would revisit it

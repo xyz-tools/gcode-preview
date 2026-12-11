@@ -80,6 +80,7 @@ describe('public API types', () => {
       expectTypeOf<GCodePreviewOptions['boundingBoxColor']>().toEqualTypeOf<ColorRepresentation | undefined>();
       expectTypeOf<GCodePreviewOptions['initialCameraPosition']>().toEqualTypeOf<number[] | undefined>();
       expectTypeOf<GCodePreviewOptions['lineWidth']>().toEqualTypeOf<number | undefined>();
+      expectTypeOf<SceneManager['lineWidth']>().toEqualTypeOf<number>();
       expectTypeOf<GCodePreviewOptions['lineHeight']>().toEqualTypeOf<number | undefined>();
       expectTypeOf<GCodePreviewOptions['extrusionWidth']>().toEqualTypeOf<number | undefined>();
       expectTypeOf<GCodePreviewOptions['startLayer']>().toEqualTypeOf<number | undefined>();
@@ -151,6 +152,7 @@ describe('public API types', () => {
       expectTypeOf<GCodePreview['readStream']>().toEqualTypeOf<
         (stream: ReadableStream, options?: { render?: boolean }) => Promise<void>
       >();
+      expectTypeOf<GCodePreview['executeCommands']>().toEqualTypeOf<(commands: GCodeCommand[]) => void>();
     });
   });
 
@@ -208,13 +210,18 @@ describe('public API types', () => {
       expectTypeOf<Parser['lines']>().toEqualTypeOf<string[]>();
       expectTypeOf<Parser['lineCount']>().toEqualTypeOf<number>();
       expectTypeOf<keyof Parser['metadata']>().toEqualTypeOf<
-        'thumbnails' | 'layerMetadata' | 'extrusionDimensions' | 'slicerName'
+        | 'thumbnails'
+        | 'layerMetadata'
+        | 'extrusionDimensions'
+        | 'slicerName'
+        | 'deriveExtrusionDimensions'
+        | 'filamentDiameter'
       >();
       expectTypeOf<Parameters<Parser['parseGCode']>>().toEqualTypeOf<[string | string[]]>();
       expectTypeOf<keyof ReturnType<Parser['parseGCode']>>().toEqualTypeOf<'metadata' | 'commands'>();
       expectTypeOf<ReturnType<Parser['parseGCode']>['commands']>().toEqualTypeOf<GCodeCommand[]>();
       expectTypeOf<Parameters<Parser['parseCommand']>>().toEqualTypeOf<[string, boolean?]>();
-      expectTypeOf<ReturnType<Parser['parseCommand']>>().toEqualTypeOf<GCodeCommand | null>();
+      expectTypeOf<ReturnType<Parser['parseCommand']>>().toEqualTypeOf<GCodeCommand>();
     });
   });
 
@@ -238,10 +245,32 @@ describe('public API types', () => {
   });
 
   describe('Job', () => {
-    it('is constructed from optional state and layer threshold', () => {
+    it('is constructed from optional state, layer threshold and supplied dimensions', () => {
       expectTypeOf<ConstructorParameters<typeof JobClass>>().toEqualTypeOf<
-        [{ state?: Job['state']; minLayerThreshold?: number }?]
+        [{ state?: Job['state']; minLayerThreshold?: number; extrusionWidth?: number; lineHeight?: number }?]
       >();
+    });
+
+    it('exposes the print state, carrying only the dimensions the slicer announced', () => {
+      // Reachable as job.state, so these are public whether or not State is
+      // exported. The derived dimensions are deliberately absent: they are the
+      // Job's own working values, not part of the surface.
+      expectTypeOf<keyof Job['state']>().toEqualTypeOf<
+        | 'x'
+        | 'y'
+        | 'z'
+        | 'e'
+        | 'relativeExtrusion'
+        | 'positionShift'
+        | 'tool'
+        | 'extrusionWidth'
+        | 'lineHeight'
+        | 'units'
+        | 'isHomed'
+        | 'applyExtrusion'
+      >();
+      expectTypeOf<Job['state']['extrusionWidth']>().toEqualTypeOf<number | undefined>();
+      expectTypeOf<Job['state']['lineHeight']>().toEqualTypeOf<number | undefined>();
     });
 
     it('keeps its public fields, getters and method signatures', () => {
