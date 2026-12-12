@@ -139,8 +139,8 @@ export class SceneManager {
   private _lastSegmentColor?: Color;
   /** Layer index the top-layer/last-segment highlight is currently drawn on */
   private _highlightedLayerIndex?: number;
-  /** The path the highlight last treated as the layer's last-received path */
-  private _highlightedLastPath?: Path;
+  /** Original paths, including the unsplit last path, for restoring the previous layer. */
+  private highlightedLayerPaths: Path[] = [];
   /** Last render time in milliseconds */
   lastRenderTime = 0;
   /** Whether to render in wireframe mode */
@@ -508,15 +508,15 @@ export class SceneManager {
 
     this.objectsManager.updateClippingPlanes(minZ, maxZ);
 
-    // the highlight tracks the top of the *visible* range, so when a range change
-    // moves that top the overlay has to move with it — otherwise it stays floating
-    // above the clipped stack while the newly visible top keeps its tool color.
-    // The incremental path machinery only moves the highlight onto not-yet-drawn
-    // paths (streaming always advances), so landing on an already-drawn layer
-    // needs the full rebuild, which draws the highlight before the tool batches
-    if (this._topLayerColor === undefined && this._lastSegmentColor === undefined) return;
+    if (!this._renderExtrusion || (this._topLayerColor === undefined && this._lastSegmentColor === undefined)) return;
     const topLayerIndex = (this._endLayer ?? this.job.layers.length) - 1;
-    if (topLayerIndex !== this._highlightedLayerIndex) this.render();
+    if (topLayerIndex === this._highlightedLayerIndex) return;
+
+    // Only the initial highlight may have claimed its paths before the tool
+    // batches. Backfill them once, without walking or rebuilding the whole job.
+    const previous = this.highlightedLayerPaths;
+    this.renderTopLayerHighlight();
+    this.objectsManager.renderPaths(previous, { travels: false, extrusions: true });
   }
 
   /**
@@ -875,6 +875,7 @@ export class SceneManager {
     this.objectsManager.setExtrusionsVisible(this._renderExtrusion);
     this.objectsManager.gradientEnabled = this.gradientEnabled;
     this.objectsManager.layerCount = this.job.countLayers;
+    this.objectsManager.trackTubeInstances = this._topLayerColor !== undefined || this._lastSegmentColor !== undefined;
 
     const paths = this.job.paths.slice(0, endPathNumber);
 
@@ -890,13 +891,11 @@ export class SceneManager {
 
   /**
    * Draws the topmost visible layer, and its final segment, in their highlight
-   * colors before the per-tool batches run.
+   * colors, independently of previously batched paths.
    * @param paths - The paths visible to this render call (the streaming-safe
-   * prefix during progressive rendering, or the whole job on a full render)
+   * prefix during progressive rendering, or the whole job on a full render).
+   * A slider move passes no prefix and consults only already rendered paths.
    * @remarks
-   * Whichever draw claims a path first wins, so running before the per-tool
-   * batches is what lets the highlight colors take precedence.
-   *
    * "Top layer" and "last segment" both mean the most recently *received* layer
    * and segment, not the ones a finished print would settle on: while a stream
    * is still being read the highlight keeps moving forward onto whatever just
@@ -915,7 +914,7 @@ export class SceneManager {
    * window's held-back tail) — otherwise the previous layer would stay
    * highlighted for as long as the new one takes to produce anything to show.
    */
-  private renderTopLayerHighlight(paths: Path[]): void {
+  private renderTopLayerHighlight(paths?: Path[]): void {
     const topColor = this._topLayerColor;
     const segColor = this._lastSegmentColor;
     if (topColor === undefined && segColor === undefined) return;
@@ -930,20 +929,26 @@ export class SceneManager {
     // — so a layer's paths only count once they have actually reached it
     const layerExtrusions: Path[] = [];
     if (topLayer) {
-      const visiblePaths = new Set(paths);
-      layerExtrusions.push(
-        ...topLayer.paths.filter((path) => path.travelType === PathType.Extrusion && visiblePaths.has(path))
-      );
+      const visiblePaths = paths && new Set(paths);
+      for (const path of topLayer.paths) {
+        if (
+          path.travelType === PathType.Extrusion &&
+          (visiblePaths ? visiblePaths.has(path) : this.objectsManager.hasRendered(path))
+        ) {
+          layerExtrusions.push(path);
+        }
+      }
     }
     const lastPath: Path | undefined = layerExtrusions[layerExtrusions.length - 1];
 
     // nothing new has arrived since the last draw: same layer, same last path
     // (including both being empty, e.g. a non-planar job with no layers at all)
-    if (topLayerIndex === this._highlightedLayerIndex && lastPath === this._highlightedLastPath) return;
+    const previousLastPath = this.highlightedLayerPaths[this.highlightedLayerPaths.length - 1];
+    if (topLayerIndex === this._highlightedLayerIndex && lastPath === previousLastPath) return;
 
     this.objectsManager.revertHighlight();
     this._highlightedLayerIndex = topLayerIndex;
-    this._highlightedLastPath = lastPath;
+    this.highlightedLayerPaths = layerExtrusions;
 
     if (lastPath === undefined) return; // reverted; nothing visible yet to draw in its place
 
@@ -973,6 +978,6 @@ export class SceneManager {
    */
   private resetHighlightTracking(): void {
     this._highlightedLayerIndex = undefined;
-    this._highlightedLastPath = undefined;
+    this.highlightedLayerPaths = [];
   }
 }
