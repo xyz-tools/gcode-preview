@@ -3,6 +3,7 @@ export { arcMove, makeArcMove } from './arc-move';
 export { setInchUnits, setMillimeterUnits } from './set-units';
 export { home } from './home';
 export { setPosition } from './set-position';
+export { setHomeOffset } from './set-home-offset';
 export { resetPositionShift } from './reset-position-shift';
 export { setAbsoluteExtrusion, setRelativeExtrusion } from './set-extrusion-mode';
 export { probe } from './probe';
