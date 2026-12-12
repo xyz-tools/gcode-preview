@@ -1,6 +1,21 @@
 import { describe, it, expect, vi } from 'vitest';
 import { makeDroppable } from '../extra/dom-utils';
-import type { GCodePreview } from '../gcode-preview';
+import { GCodePreview } from '../gcode-preview';
+import { SceneManager } from '../scene-manager';
+
+// Exercise the preview lifecycle and file streaming without creating a WebGL context.
+vi.mock('../scene-manager', () => ({
+  SceneManager: vi.fn(function ({ canvas }: { canvas: HTMLCanvasElement }) {
+    return {
+      canvas,
+      clear: vi.fn(),
+      render: vi.fn(),
+      renderProgressive: vi.fn(),
+      renderAnimated: vi.fn(),
+      dispose: vi.fn()
+    };
+  })
+}));
 
 // The real GCodePreview needs WebGL; the drop handling only touches the
 // canvas, the job counters and the two methods stubbed here.
@@ -109,4 +124,58 @@ describe('makeDroppable', () => {
     expect(onUpdate).not.toHaveBeenCalled();
     expect(stub.sceneManager.endLayer).toBe(0);
   });
+});
+
+describe('droppable preview lifecycle', () => {
+  it('releases the canvas and leaves subsequent drops to the next preview', async () => {
+    const canvas = document.createElement('canvas');
+    const original = new GCodePreview({ canvas, droppable: true });
+    const clear = vi.spyOn(original, 'clear');
+    canvas.dispatchEvent(dragEvent('dragover'));
+    original.dispose();
+    original.dispose();
+
+    expect(canvas.classList.contains('dragging')).toBe(false);
+    for (const type of ['dragover', 'dragleave', 'drop']) {
+      const evt = dragEvent(type);
+      canvas.dispatchEvent(evt);
+      expect(evt.preventDefault).not.toHaveBeenCalled();
+    }
+
+    const replacement = new GCodePreview({ canvas, droppable: true });
+    const receive = vi.spyOn(replacement, 'processGCodeStream');
+    const update = vi.fn();
+    canvas.addEventListener('update', update);
+    canvas.dispatchEvent(dragEvent('drop', { files: [new File(['G1 X1\n'], 'new.gcode')] }));
+    await receive.mock.results[0].value;
+
+    expect(clear).not.toHaveBeenCalled();
+    expect(receive).toHaveBeenCalledOnce();
+    expect(update).toHaveBeenCalledOnce();
+    replacement.dispose();
+  });
+
+  it.each(['pending read', 'onJobUpdated', 'final unterminated line', 'onStreamEnd'])(
+    'does not recreate the scene or publish a stale update after disposal during %s',
+    async (when) => {
+      const canvas = document.createElement('canvas');
+      const preview = new GCodePreview({ canvas, droppable: true });
+      const created = vi.mocked(SceneManager).mock.calls.length;
+      const receive = vi.spyOn(preview, 'processGCodeStream');
+      const update = vi.fn();
+      canvas.addEventListener('update', update);
+      const dispose = () => preview.dispose();
+      if (when === 'onJobUpdated' || when === 'final unterminated line') preview.onJobUpdated = dispose;
+      preview.onStreamEnd = vi.fn(when === 'onStreamEnd' ? dispose : undefined);
+
+      const text = when === 'final unterminated line' ? 'G1 X1' : 'G1 X1\n';
+      canvas.dispatchEvent(dragEvent('drop', { files: [new File([text], 'old.gcode')] }));
+      if (when === 'pending read') preview.dispose();
+      await receive.mock.results[0].value;
+
+      expect(preview.onStreamEnd).toHaveBeenCalledTimes(when === 'onStreamEnd' ? 1 : 0);
+      expect(SceneManager).toHaveBeenCalledTimes(created);
+      expect(update).not.toHaveBeenCalled();
+    }
+  );
 });
