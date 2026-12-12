@@ -63,7 +63,7 @@ import { GCodePreview } from '../gcode-preview';
 import { ObjectsManager } from '../objects-manager';
 import { Job } from '../job';
 import { Path, PathType } from '../path';
-import { Color, Group, Object3D, OrthographicCamera, PerspectiveCamera, ShaderMaterial } from 'three';
+import { BatchedMesh, Color, Group, Object3D, OrthographicCamera, PerspectiveCamera, ShaderMaterial } from 'three';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 
@@ -488,6 +488,116 @@ describe('SceneManager properties', () => {
       const material = (highlights_(fresh)[0] as { material: ShaderMaterial }).material;
       expect(material.uniforms.clipMaxY.value).toBeCloseTo(0.2);
 
+      fresh.dispose();
+    });
+
+    test.each([false, true])(
+      'scrubbing with both highlights keeps the tool and travel batches (tubes: %s)',
+      (renderTubes) => {
+        const job = threeLayerJob();
+        appendPath(job, PathType.Travel, [
+          [10, 10, 0.4],
+          [0, 0, 0.4]
+        ]);
+        const fresh = createSceneManager({
+          job,
+          renderTubes,
+          renderTravel: true,
+          topLayerColor: '#00ff00',
+          lastSegmentColor: '#0000ff'
+        });
+        const manager = objectsManager(fresh);
+        const reset = vi.spyOn(manager, 'reset');
+        const original = extrusionGroup(fresh).children.find((child) => !child.userData.highlight)!;
+        const travel = travelGroup(fresh).children[0];
+        const dispose = vi.spyOn((highlights_(fresh)[0] as LineSegments2).material, 'dispose');
+
+        fresh.endLayer = 2;
+        const persistentResources = manager.disposables.length;
+        for (const end of [1, 3, 2, 1, 2]) {
+          fresh.endLayer = end;
+          expect(highlights_(fresh)).toHaveLength(2);
+          expect(extrusionGroup(fresh).children).toContain(original);
+          expect(travelGroup(fresh).children[0]).toBe(travel);
+          expect(manager.disposables).toHaveLength(persistentResources);
+        }
+        expect(reset).not.toHaveBeenCalled();
+        expect(dispose).toHaveBeenCalledTimes(1);
+        if (renderTubes) {
+          // The joined tube is not the same shape as the two halves at the corner.
+          const batch = original as BatchedMesh;
+          expect(batch.getVisibleAt(0)).toBe(true);
+          expect(batch.getVisibleAt(1)).toBe(false);
+          fresh.endLayer = 1;
+          expect(batch.getVisibleAt(0)).toBe(false);
+          expect(batch.getVisibleAt(1)).toBe(true);
+        } else {
+          expect(highlightZ(highlights_(fresh)[0])).toBeCloseTo(0.1);
+          expect(highlights_(fresh)[0].renderOrder).toBeGreaterThan(original.renderOrder);
+          expect(highlights_(fresh).map(lineColor)).toEqual([0x00ff00, 0x0000ff]);
+        }
+        fresh.dispose();
+      }
+    );
+
+    test('moving a last-segment highlight alone leaves unrelated tubes untouched', () => {
+      const job = multiPathTopLayerJob();
+      appendPath(
+        job,
+        PathType.Extrusion,
+        [
+          [10, 0, 0.4],
+          [20, 0, 0.4]
+        ],
+        1
+      );
+      const fresh = createSceneManager({
+        job,
+        renderTubes: true,
+        lastSegmentColor: '#0000ff',
+        extrusionColor: ['#ff9900', '#33cc00']
+      });
+      const batch = extrusionGroup(fresh).children.find((child) => child.userData.toolIndex === 0) as BatchedMesh;
+      const geometry = vi.spyOn(job.paths[0], 'geometry');
+      fresh.endLayer = 2;
+      expect(batch.getVisibleAt(1)).toBe(true);
+      expect(batch.getVisibleAt(2)).toBe(false);
+      const colors = highlights_(fresh).map((o) =>
+        ((o as BatchedMesh).material as ShaderMaterial).uniforms.uColor.value.getHex()
+      );
+      expect(colors).toEqual([0xff9900, 0x0000ff]);
+      fresh.endLayer = undefined;
+      expect(batch.getVisibleAt(2)).toBe(true);
+      expect(geometry).not.toHaveBeenCalled();
+      fresh.dispose();
+    });
+
+    test('changing only the lower bound re-clips the existing tube highlight', () => {
+      const fresh = createSceneManager({ job: threeLayerJob(), renderTubes: true, topLayerColor: '#00ff00' });
+      const top = highlights_(fresh)[0] as BatchedMesh;
+      const material = top.material as ShaderMaterial;
+      fresh.startLayer = 2;
+      expect(highlights_(fresh)[0]).toBe(top);
+      expect(material.uniforms.clipMinY.value).toBeCloseTo(0);
+      fresh.startLayer = undefined;
+      expect(material.uniforms.clipMinY.value).toBe(-Infinity);
+      fresh.dispose();
+    });
+
+    test('moving the slider during a stream does not reveal the held-back tail', () => {
+      const job = new Job();
+      const fresh = createSceneManager({ job, topLayerColor: '#00ff00' });
+      for (const z of [0, 0.2, 0.4]) {
+        appendPath(job, PathType.Extrusion, [
+          [0, 0, z],
+          [10, 0, z]
+        ]);
+      }
+      fresh.renderProgressive();
+      fresh.endLayer = 2;
+      expect(highlightZ(highlights_(fresh)[0])).toBeCloseTo(0.1);
+      fresh.endLayer = 3;
+      expect(highlights_(fresh)).toHaveLength(0);
       fresh.dispose();
     });
 
