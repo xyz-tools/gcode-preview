@@ -87,6 +87,8 @@ export class GCodePreview {
   /** The G-code parser instance */
   private _parser: Parser | null;
   private readonly opts: GCodePreviewOptions;
+  private removeDropListeners?: () => void;
+  private streamGeneration = 0;
 
   private interpreter: Interpreter;
 
@@ -140,7 +142,7 @@ export class GCodePreview {
     });
     this._sceneManager = this.createSceneManager();
 
-    if (opts.droppable) makeDroppable(this);
+    if (opts.droppable) this.removeDropListeners = makeDroppable(this);
   }
 
   /**
@@ -187,13 +189,11 @@ export class GCodePreview {
     gcode: string | string[] | ReadableStream,
     options: { render?: boolean } = { render: true }
   ): Promise<void> {
-    // the job this call feeds; clear() swaps in a replacement
-    const job = this.job;
     if (gcode instanceof ReadableStream) {
+      const isCurrent = this.streamGuard();
       await this.readStream(gcode, { render: options.render });
-      // clear() ran mid-stream: the replacement job belongs to another caller,
-      // so don't warn about or render it on behalf of this superseded load
-      if (this.job !== job) return;
+      // Rendering a superseded load can recreate a disposed scene.
+      if (!isCurrent()) return;
     } else {
       const { commands, metadata } = this.parser.parseGCode(gcode);
       this.job.metadata = metadata;
@@ -211,6 +211,14 @@ export class GCodePreview {
     }
   }
 
+  // clear() replaces the job, but dispose() leaves it readable. Invalidate
+  // pending work without holding the old scene alive or invoking its lazy getter.
+  private streamGuard(): () => boolean {
+    const job = this.job;
+    const generation = this.streamGeneration;
+    return () => this.job === job && this.streamGeneration === generation;
+  }
+
   /**
    * Reads a stream of G-code to its end, folding it into the job as it arrives
    * @param stream - Stream of text chunks, or of bytes to decode as UTF-8
@@ -222,8 +230,7 @@ export class GCodePreview {
   async readStream(stream: ReadableStream, options: { render?: boolean } = {}): Promise<void> {
     const reader = stream.getReader();
     const decoder = new StreamTextDecoder();
-    // the job this stream feeds; clear() swaps in a replacement
-    const job = this.job;
+    const isCurrent = this.streamGuard();
     let result;
     let tail = '';
     let size = 0;
@@ -231,9 +238,8 @@ export class GCodePreview {
 
     do {
       result = await reader.read();
-      // clear() ran while this chunk was in flight: the stream belongs to the
-      // discarded job, so cancel it rather than corrupt the replacement
-      if (this.job !== job) {
+      // The preview may have been cleared or disposed while the chunk was in flight.
+      if (!isCurrent()) {
         await reader.cancel();
         return;
       }
@@ -263,6 +269,11 @@ export class GCodePreview {
 
       // we'll execute the commands immediately, for now
       this.executeCommands(commands);
+      // onJobUpdated can also dispose the preview synchronously.
+      if (!isCurrent()) {
+        await reader.cancel();
+        return;
+      }
 
       // draw what has arrived so far, so the model grows on screen while the
       // stream is still coming in. Throttled: each call only builds the paths
@@ -289,7 +300,7 @@ export class GCodePreview {
     }
 
     console.debug('total read from stream', Math.floor(size / 1024), 'kB');
-    this.onStreamEnd?.();
+    if (isCurrent()) this.onStreamEnd?.();
   }
 
   /**
@@ -317,6 +328,9 @@ export class GCodePreview {
    * Disposes of all resources and cleans up
    */
   dispose(): void {
+    this.streamGeneration++;
+    this.removeDropListeners?.();
+    this.removeDropListeners = undefined;
     // Dispose sceneManager (heaviest resource user)
     this._sceneManager?.dispose();
     this._sceneManager = null;
