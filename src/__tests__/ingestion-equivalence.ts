@@ -271,6 +271,25 @@ describe.each(MODES)('ingestion via %s', (_name, ingest) => {
     expect(preview.job.layers[1].paths[0].vertices).toEqual([20, 20, 0.4, 10, 20, 0.4]);
   });
 
+  test('M290 shifts only subsequent segments without drawing a ramp or changing the programmed layer', async () => {
+    const gcode = ['G0 Z0.25', 'G1 X10 E1', 'M290 Z0.125', 'G1 X20 E2', 'M290 S-0.25', 'G1 X30 Z0.25 E3'].join('\n');
+
+    await ingest(preview, gcode);
+
+    const { job } = preview;
+    expect(job.extrusions.map((path) => path.vertices)).toEqual([
+      [0, 0, 0.25, 10, 0, 0.25],
+      [10, 0, 0.375, 20, 0, 0.375],
+      [20, 0, 0.125, 30, 0, 0.125]
+    ]);
+    expect(job.layers.map((layer) => layer.z)).toEqual([0.25]);
+    expect(job.boundingBox.corners?.min.z).toBe(0.125);
+    expect(job.boundingBox.corners?.max.z).toBe(0.375);
+    expect(job.state).toMatchObject({ z: 0.25, e: 3, positionShift: { z: 0 } });
+    expect(job.stats.points).toBe(4);
+    expect(job.stats.extrusionDistance).toBe(3);
+  });
+
   test('tool changes land on the same paths', async () => {
     const gcode = [
       'G28',

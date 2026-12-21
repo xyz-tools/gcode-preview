@@ -28,7 +28,8 @@ export class Slic3rMetadataParser extends SlicerMetadataParser {
         let z: number | undefined;
         for (let j = i + 1; j < Math.min(i + 10, commands.length); j++) {
           const next = commands[j];
-          if (next.params?.z !== undefined) {
+          // An M290's Z is a babystep amount, not a position
+          if (next.gcode !== 'm290' && next.params?.z !== undefined) {
             z = next.params.z;
             break;
           }

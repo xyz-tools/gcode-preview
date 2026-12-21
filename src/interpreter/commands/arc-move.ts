@@ -49,10 +49,7 @@ export const makeArcMove = (options: ArcTessellatorOptions = {}): CommandHandler
     // ending with the exact endpoint -- which equals resolvePosition() after
     // the state update below, so no separate endpoint emission is needed.
     arcTessellator.tessellate(from, { cw, x, y, z, i, j, r }, (px, py, pz) => {
-      currentPath.addPoint(px, py, pz);
-      if (pathType === PathType.Extrusion) {
-        job.boundingBox.update(px, py, pz);
-      }
+      job.addPathPoint(currentPath, px, py, pz);
     });
 
     // `??` not `||`: an arc ending on X0, Y0 or Z0 used to silently keep the previous

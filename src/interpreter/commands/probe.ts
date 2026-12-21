@@ -40,8 +40,10 @@ export const probe: CommandHandler = (command, job) => {
     return;
   }
 
-  if (z !== undefined && z < 0 && state.z !== undefined && state.z >= 0) {
-    z = 0;
+  // A babystep (M290) moves the nozzle but not the tracked Z, so contact is that far off zero.
+  const contactZ = 0 - state.babystepZ;
+  if (z !== undefined && z < contactZ && state.z !== undefined && state.z >= contactZ) {
+    z = contactZ;
   }
 
   job.stats.points++;
@@ -53,5 +55,5 @@ export const probe: CommandHandler = (command, job) => {
   state.z = z ?? state.z;
 
   const pos = job.resolvePosition();
-  currentPath.addPoint(pos.x, pos.y, pos.z);
+  job.addPathPoint(currentPath, pos.x, pos.y, pos.z);
 };

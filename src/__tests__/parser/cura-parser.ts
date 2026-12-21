@@ -114,6 +114,18 @@ test('Cura parser finds Z value within lookahead window', () => {
   });
 });
 
+test('Cura parser does not take a babystep (M290) for the layer Z', () => {
+  const parser = new CuraMetadataParser();
+
+  const commands = [
+    createCommand(';LAYER:0', 'LAYER:0'),
+    new GCodeCommand('M290 Z0.02', 'm290', { z: 0.02 }),
+    createCommand('G0 X0 Y0 Z0.3', undefined, { z: 0.3 })
+  ];
+
+  expect(parser.parseLayerMetadata(commands)).toEqual([{ layerIndex: 0, z: 0.3, lineIndex: 0 }]);
+});
+
 test('Cura parser handles non-sequential layer numbers', () => {
   const parser = new CuraMetadataParser();
 

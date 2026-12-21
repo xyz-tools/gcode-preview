@@ -132,4 +132,11 @@ describe('probe (G31)', () => {
     expect(vertices[17]).toEqual(0);
     expect(vertices.slice(-1)[0]).toEqual(0.039);
   });
+
+  test('a babystepped nozzle (M290) still triggers at the origin plane, so G92 can zero it there', () => {
+    const job = run(['G0 Z1', 'M290 Z0.25', 'G31 Z-5', 'G31 Z-2', 'G92 Z0', 'G0 Z0.5'].join('\n'));
+
+    expect(job.state.positionShift.z).toEqual(-0.25);
+    expect(job.travels[1].vertices).toEqual([0, 0, 1.25, 0, 0, 0, 0, 0, 0, 0, 0, 0.5]);
+  });
 });

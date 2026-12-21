@@ -68,8 +68,5 @@ export const linearMove: CommandHandler = (command, job) => {
   state.z = targetZ;
 
   const pos = job.resolvePosition();
-  currentPath.addPoint(pos.x, pos.y, pos.z);
-  if (pathType === PathType.Extrusion) {
-    job.boundingBox.update(pos.x, pos.y, pos.z);
-  }
+  job.addPathPoint(currentPath, pos.x, pos.y, pos.z);
 };

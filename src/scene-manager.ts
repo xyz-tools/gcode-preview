@@ -5,6 +5,7 @@ import { type Disposable } from './helpers/three-utils';
 import { LineBox } from './helpers/line-box';
 
 import { Job } from './job';
+import { type Layer } from './layer';
 import { ObjectsManager } from './objects-manager';
 import { Path, PathType } from './path';
 
@@ -81,6 +82,12 @@ export type SceneManagerOptions = {
   /** Use an orthographic (flat, no perspective distortion) camera instead of the default perspective camera */
   orthographic?: boolean;
 };
+
+/** Picks the lowest or highest babystep a layer was printed with. Travels may still carry a neighboring layer's. */
+function babystepBound(layer: Layer, pick: typeof Math.min): number {
+  const extrusions = layer.paths.filter((path) => path.travelType === PathType.Extrusion);
+  return extrusions.reduce((bound, path) => pick(bound, path.babystepZ), extrusions[0]?.babystepZ ?? 0);
+}
 
 /**
  * WebGL-based G-code preview renderer
@@ -491,6 +498,8 @@ export class SceneManager {
    * A bound that is unset — or that sits at the very end of the layer stack — leaves that side of
    * the range unbounded: an endLayer equal to the layer count is no restriction, so moves outside
    * the printed layers (travel moves above the top layer, most commonly) stay visible.
+   * A babystepped (M290) layer is drawn off its programmed Z, so each plane moves along with the
+   * layer it bounds.
    *
    * It then updates the clipping planes for shader materials and line clipping using these Z values.
    *
@@ -503,8 +512,9 @@ export class SceneManager {
     // an open bound must stay undefined: subtracting through `?.` would produce
     // NaN, which passes the !== undefined guards and ends up in plane constants
     // and shader uniforms, where NaN comparisons are undefined behavior in GLSL
-    const minZ = bottomLayer === undefined ? undefined : bottomLayer.z - bottomLayer.height;
-    const maxZ = topLayer?.z;
+    const minZ =
+      bottomLayer === undefined ? undefined : bottomLayer.z - bottomLayer.height + babystepBound(bottomLayer, Math.min);
+    const maxZ = topLayer === undefined ? undefined : topLayer.z + babystepBound(topLayer, Math.max);
 
     this.objectsManager.updateClippingPlanes(minZ, maxZ);
 

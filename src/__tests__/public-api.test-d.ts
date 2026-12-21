@@ -262,6 +262,7 @@ describe('public API types', () => {
         | 'e'
         | 'relativeExtrusion'
         | 'positionShift'
+        | 'babystepZ'
         | 'tool'
         | 'extrusionWidth'
         | 'lineHeight'

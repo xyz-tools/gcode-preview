@@ -47,6 +47,9 @@ export class Path {
   /** Tool number used for this path */
   public tool: number;
 
+  /** Babystep (M290) already included in the vertices' Z, in millimeters; subtract it to get the programmed Z */
+  public readonly babystepZ: number;
+
   /** Index of the layer this path belongs to, set by the LayersIndexer; undefined for non-planar jobs */
   public layerIndex?: number;
 
@@ -67,17 +70,19 @@ export class Path {
    * @param extrusionWidth - Width of extruded material, when known
    * @param lineHeight - Height of extruded line, when known
    * @param tool - Tool number (default: 0)
+   * @param babystepZ - Babystep (M290) included in the vertices' Z (default: 0)
    * @remarks
    * A path's own dimensions come from slicer metadata and take precedence at
    * render time; a path without them falls back to the renderer's global
    * setting, then to the built-in defaults.
    */
-  constructor(travelType: PathType, extrusionWidth?: number, lineHeight?: number, tool = 0) {
+  constructor(travelType: PathType, extrusionWidth?: number, lineHeight?: number, tool = 0, babystepZ = 0) {
     this.travelType = travelType;
     this._vertices = [];
     this.extrusionWidth = extrusionWidth;
     this.lineHeight = lineHeight;
     this.tool = tool;
+    this.babystepZ = babystepZ;
   }
 
   /**
@@ -170,7 +175,7 @@ export class Path {
    * Splits the path into its final segment and the body that precedes it.
    * @returns The last two points as `segment`, and everything up to and including
    * the segment's first point as `body` (null when the path is a single segment).
-   * Both carry this path's travel type, extrusion settings and tool.
+   * Both carry this path's travel type, extrusion settings, tool and babystep.
    * @remarks
    * Requires at least two points; used to draw the final segment of a print in
    * its own highlight color while the rest of the path keeps another one.
@@ -184,7 +189,7 @@ export class Path {
 
   /** Builds a path carrying this path's extrusion settings over a range of points (end exclusive). */
   private subPath(start: number, end: number): Path {
-    const path = new Path(this.travelType, this.extrusionWidth, this.lineHeight, this.tool);
+    const path = new Path(this.travelType, this.extrusionWidth, this.lineHeight, this.tool, this.babystepZ);
     path._vertices = this._vertices.slice(start * 3, end * 3);
     if (this._pointDims !== undefined) {
       path._pointDims = this._pointDims.slice(start * 2, end * 2);

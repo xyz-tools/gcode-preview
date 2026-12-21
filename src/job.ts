@@ -356,7 +356,7 @@ export class Job {
   }
 
   /**
-   * Resolves the current state's position for rendering.
+   * Resolves the current state's position before any M290 adjustment.
    * @returns The position as concrete `x`, `y`, `z` numbers
    * @remarks
    * An axis that has not been homed has an unknown (`undefined`) position. The
@@ -369,6 +369,22 @@ export class Job {
   }
 
   /**
+   * Adds a point to a path where the nozzle really is: the given position plus the path's babystep
+   * @param path - Path to extend
+   * @param x - X coordinate
+   * @param y - Y coordinate
+   * @param z - Z coordinate, without the babystep
+   * @internal
+   */
+  addPathPoint(path: Path, x: number, y: number, z: number): void {
+    const nozzleZ = z + path.babystepZ;
+    path.addPoint(x, y, nozzleZ);
+    if (path.travelType === PathType.Extrusion) {
+      this.boundingBox.update(x, y, nozzleZ);
+    }
+  }
+
+  /**
    * Finalizes the current in-progress path and starts a new one of the given type
    * @param newType - Type of the new path
    * @returns The newly created path, seeded with the current position
@@ -378,15 +394,18 @@ export class Job {
    */
   breakPath(newType: PathType): Path {
     this.finishPath();
-    const currentPath = new Path(newType, this.resolvedExtrusionWidth, this.resolvedLineHeight, this.state.tool);
+    const currentPath = new Path(
+      newType,
+      this.resolvedExtrusionWidth,
+      this.resolvedLineHeight,
+      this.state.tool,
+      this.state.babystepZ
+    );
     const pos = this.resolvePosition();
-    currentPath.addPoint(pos.x, pos.y, pos.z);
     // The seed point is the extrusion's starting position, which the move
     // handlers never see as a destination; without it a path entered by a
     // travel move would be missing its first end from the bounds (see #451).
-    if (newType === PathType.Extrusion) {
-      this.boundingBox.update(pos.x, pos.y, pos.z);
-    }
+    this.addPathPoint(currentPath, pos.x, pos.y, pos.z);
     this.inprogressPath = currentPath;
     return currentPath;
   }
@@ -396,9 +415,10 @@ export class Job {
    * @param pathType - Type of the move about to be added
    * @returns The in-progress path when it can continue, otherwise a fresh one
    * @remarks
-   * The in-progress path continues only while its type and its tool still
-   * match the state; a tool change that altered the state since the path was
-   * started breaks it here. Extrusion dimension changes (see `beginCommand`)
+   * The in-progress path continues only while its type, its tool and its
+   * babystep still match the state; a change that altered the state since the
+   * path was started breaks it here. Joining points across a babystep would draw
+   * a ramp the file never commanded. Extrusion dimension changes (see `beginCommand`)
    * do NOT break the path — they are folded into it, so one path can span
    * many `;WIDTH:` / `;HEIGHT:` changes and carry per-point dimensions.
    * Breaking on every change instead used to multiply the path count on
@@ -410,7 +430,12 @@ export class Job {
    */
   continuePath(pathType: PathType): Path {
     const currentPath = this.inprogressPath;
-    if (currentPath !== undefined && currentPath.travelType === pathType && currentPath.tool === this.state.tool) {
+    if (
+      currentPath !== undefined &&
+      currentPath.travelType === pathType &&
+      currentPath.tool === this.state.tool &&
+      currentPath.babystepZ === this.state.babystepZ
+    ) {
       currentPath.updateDimensions(this.resolvedExtrusionWidth, this.resolvedLineHeight);
       return currentPath;
     }

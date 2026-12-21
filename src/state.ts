@@ -38,6 +38,14 @@ export class State {
    * extruder position (`e`) directly.
    */
   positionShift = { x: 0, y: 0, z: 0 };
+  /**
+   * How far babystepping (M290) has moved the nozzle off the programmed Z, in millimeters.
+   * @remarks
+   * Deliberately not part of `positionShift`: the firmware moves the motor without
+   * telling the coordinate system, so G92 must not absorb it and G92.1 must not
+   * clear it. `z` never includes it; the Job adds it when it emits geometry.
+   */
+  babystepZ = 0;
   /** Currently active tool */
   tool = 0;
   /**
