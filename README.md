@@ -137,6 +137,7 @@ The interpreter currently handles:
 | `G38.2`–`G38.5` | probe family |
 | `G92` | set position |
 | `G92.1` | reset coordinate system offsets |
+| `M290` | babystep: nudge the Z of all subsequent moves by `Z` (or `S`) without changing the programmed coordinates; `R0` sets the offset instead of adding to it |
 | `T0`–`T7` | tool selection |
 
 Commands without a handler are parsed but ignored by the interpreter.

@@ -5,5 +5,6 @@ export { home } from './home';
 export { setPosition } from './set-position';
 export { resetPositionShift } from './reset-position-shift';
 export { setAbsoluteExtrusion, setRelativeExtrusion } from './set-extrusion-mode';
+export { babystep } from './babystep';
 export { probe } from './probe';
 export { selectTool } from './select-tool';

@@ -111,7 +111,8 @@ export class LayersIndexer extends Indexer {
 
     // new layers are only created when extruding
     if (path.travelType === PathType.Extrusion) {
-      const newZ = path.vertices[2];
+      // A babystep moves the nozzle, not the programmed layer.
+      const newZ = path.vertices[2] - path.babystepZ;
       const lastZ = this.lastLayer?.z;
 
       // either this is the first extrusion path
@@ -301,7 +302,7 @@ export class LayersMetadataIndexer extends Indexer {
       return;
     }
 
-    const pathZ = path.vertices[2];
+    const pathZ = path.vertices[2] - path.babystepZ;
     const targetLayerIndex = this.findLayerIndexForZ(pathZ);
 
     if (targetLayerIndex < 0) {

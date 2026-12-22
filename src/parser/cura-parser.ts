@@ -78,7 +78,8 @@ export class CuraMetadataParser extends SlicerMetadataParser {
         // Look ahead in the next 10 commands for a Z move
         for (let i = lineIndex + 1; i < Math.min(commands.length, lineIndex + 10); i++) {
           const nextCommand = commands[i];
-          if (nextCommand.params.z !== undefined) {
+          // An M290's Z is a babystep amount, not a position
+          if (nextCommand.gcode !== 'm290' && nextCommand.params.z !== undefined) {
             z = nextCommand.params.z;
 
             // Calculate layer height if we have a previous layer

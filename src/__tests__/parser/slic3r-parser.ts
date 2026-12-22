@@ -165,6 +165,18 @@ describe('Slic3rMetadataParser', () => {
       expect(result[0].z).toBe(0.25);
     });
 
+    it('should not take a babystep (M290) for the layer Z', () => {
+      const commands: GCodeCommand[] = [
+        { comment: 'move to next layer (1)' },
+        { gcode: 'm290', params: { z: 0.02 } },
+        { gcode: 'g1', params: { z: 0.25 } }
+      ];
+
+      const result = parser.parseLayerMetadata(commands);
+      expect(result).toHaveLength(1);
+      expect(result[0].z).toBe(0.25);
+    });
+
     it('should handle case insensitive matching', () => {
       const commands: GCodeCommand[] = [{ comment: 'MOVE TO NEXT LAYER (1)' }, { comment: 'LAYER_Z = 0.2' }];
 

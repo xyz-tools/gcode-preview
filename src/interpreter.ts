@@ -11,6 +11,7 @@ import {
   resetPositionShift,
   setAbsoluteExtrusion,
   setRelativeExtrusion,
+  babystep,
   probe,
   selectTool
 } from './interpreter/commands';
@@ -61,6 +62,7 @@ export const handlers: ReadonlyMap<string, CommandHandler> = new Map<string, Com
   ['g92.1', resetPositionShift],
   ['m82', setAbsoluteExtrusion],
   ['m83', setRelativeExtrusion],
+  ['m290', babystep],
   ['t0', selectTool],
   ['t1', selectTool],
   ['t2', selectTool],
