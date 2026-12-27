@@ -38,7 +38,7 @@ export const presets = {
       x: 130,
       y: 150,
       z: 0,
-      smallGrid: true
+      gridSize: [10, 1]
     }
   },
   'vase-mode': {

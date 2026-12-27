@@ -224,7 +224,7 @@
                   </div>
                   <div class="controls">
                     <label for="smallGrid">Small grid</label>
-                    <input type="checkbox" v-model="settings.buildVolume.smallGrid" :disabled="!settings.drawBuildVolume" />
+                    <input type="checkbox" :checked="settings.buildVolume.gridSize?.[1] > 0" @change="settings.buildVolume.gridSize = $event.target.checked ? [10, 1] : [10]" :disabled="!settings.drawBuildVolume" />
                   </div>
                 </div>
                 <div class="controls">

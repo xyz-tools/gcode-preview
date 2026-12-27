@@ -205,10 +205,14 @@ buildVolume: {
   x: number; 
   y: number; 
   z: number;
-  smallGrid?: boolean;
+  gridSize?: number | [large: number, small?: number];
 }
 ```
 Negative dimensions are clamped to 0.
+
+`gridSize` sets the spacing of the grid lines on the build plate, in mm. It defaults to `[10]`: one line every 10 mm. Add a second, smaller size to draw a finer grid under it, for example `[10, 1]`. A size of 0 draws no grid.
+
+`smallGrid` still works but is deprecated. Use `gridSize: [10, 1]` instead of `smallGrid: true`, and `gridSize: [10]` instead of `smallGrid: false`. If both are set, `gridSize` is used.
 
 example:
 

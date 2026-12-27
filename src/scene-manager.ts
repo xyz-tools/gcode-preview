@@ -265,7 +265,7 @@ export class SceneManager {
 
   /**
    * Sets the build volume dimensions
-   * @param value - Partial build volume properties (x, y, z, smallGrid)
+   * @param value - Partial build volume properties (x, y, z, gridSize)
    */
   set buildVolume(value: BuildVolumeDef | undefined) {
     this.objectsManager.setBuildVolume(value);
@@ -783,7 +783,7 @@ export class SceneManager {
     // the bounding box belongs to the outgoing job, but the build volume does not:
     // it is recreated on the replacement manager from the same dimensions
     const buildVolumeDef = buildVolume
-      ? { x: buildVolume.x, y: buildVolume.y, z: buildVolume.z, smallGrid: buildVolume.smallGrid }
+      ? { x: buildVolume.x, y: buildVolume.y, z: buildVolume.z, gridSize: buildVolume.gridSize }
       : undefined;
 
     this.startLayer = undefined;
