@@ -971,6 +971,14 @@ describe('SceneManager properties', () => {
       expect(current.lineWidth).toBe(3);
     });
 
+    test('keeps custom grid sizes for the next job', () => {
+      sceneManager.buildVolume = { x: 100, y: 100, z: 100, gridSize: [20, 5] };
+
+      sceneManager.clear();
+
+      expect(sceneManager.buildVolume?.gridSize).toEqual([20, 5]);
+    });
+
     test('keeps the build volume and bounding box color for the next job', () => {
       sceneManager.boundingBoxColor = '#00ff00';
 

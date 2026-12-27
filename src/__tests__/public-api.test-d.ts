@@ -94,11 +94,14 @@ describe('public API types', () => {
 
     it('keeps the buildVolume shape', () => {
       expectTypeOf<keyof NonNullable<GCodePreviewOptions['buildVolume']>>().toEqualTypeOf<
-        'x' | 'y' | 'z' | 'smallGrid'
+        'x' | 'y' | 'z' | 'gridSize' | 'smallGrid'
       >();
       expectTypeOf<NonNullable<GCodePreviewOptions['buildVolume']>['x']>().toEqualTypeOf<number>();
       expectTypeOf<NonNullable<GCodePreviewOptions['buildVolume']>['y']>().toEqualTypeOf<number>();
       expectTypeOf<NonNullable<GCodePreviewOptions['buildVolume']>['z']>().toEqualTypeOf<number>();
+      expectTypeOf<NonNullable<GCodePreviewOptions['buildVolume']>['gridSize']>().toEqualTypeOf<
+        number | readonly [large: number, small?: number] | undefined
+      >();
       expectTypeOf<NonNullable<GCodePreviewOptions['buildVolume']>['smallGrid']>().toEqualTypeOf<boolean | undefined>();
     });
 
@@ -184,6 +187,9 @@ describe('public API types', () => {
         sm.lastSegmentColor = 'red';
         sm.boundingBoxColor = 'red';
         sm.buildVolume = { x: 200, y: 200, z: 200, smallGrid: undefined };
+        sm.buildVolume = { x: 200, y: 200, z: 200, gridSize: 10 };
+        sm.buildVolume = { x: 200, y: 200, z: 200, gridSize: [10] };
+        sm.buildVolume = { x: 200, y: 200, z: 200, gridSize: [10, 1] };
         sm.lineWidth = 2;
         sm.lineHeight = 0.2;
         sm.extrusionWidth = 0.4;

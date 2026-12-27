@@ -290,7 +290,86 @@ describe('BuildVolume', () => {
     });
   });
 
+  describe('.gridSize', () => {
+    /** The spacing of each grid in the group, in the order they are drawn. */
+    const spacings = (buildVolume: BuildVolume): number[] =>
+      buildVolume
+        .createGroup()
+        .children.filter((child) => child instanceof Grid)
+        .map((grid) => {
+          // the first two lines run along x; the gap between them is the spacing
+          const position = (grid as Grid).geometry.getAttribute('position');
+          return Math.abs(position.getZ(2) - position.getZ(0));
+        });
+
+    test.each([
+      { name: 'both sizes', gridSize: [20, 5] as const, expected: [5, 20] },
+      { name: 'a one-element array', gridSize: [20] as const, expected: [20] },
+      { name: 'a single number', gridSize: 20, expected: [20] },
+      { name: 'nothing', gridSize: undefined, expected: [10] }
+    ])('draws the grids for $name', ({ gridSize, expected }) => {
+      const buildVolume = new BuildVolume(100, 100, 100, undefined, mockScene, gridSize);
+
+      expect(spacings(buildVolume)).toEqual(expected);
+    });
+
+    // stepping by any of these would loop forever or draw nothing useful
+    test.each([0, -10, NaN, Infinity])('draws no grid for a size of %d', (size) => {
+      expect(spacings(new BuildVolume(100, 100, 100, undefined, mockScene, size))).toEqual([]);
+      expect(spacings(new BuildVolume(100, 100, 100, undefined, mockScene, [10, size]))).toEqual([10]);
+    });
+
+    test('takes precedence over smallGrid', () => {
+      const buildVolume = new BuildVolume(100, 100, 100, true, mockScene, [20]);
+
+      expect(buildVolume.gridSize).toEqual([20]);
+      expect(buildVolume.smallGrid).toBe(false);
+    });
+
+    test('changing the value triggers an update', () => {
+      const scene = new Scene();
+      const sceneAddSpy = vi.spyOn(scene, 'add');
+      const buildVolume = new BuildVolume(10, 20, 30, undefined, scene);
+
+      buildVolume.gridSize = [20, 5];
+      buildVolume.gridSize = [20, 2];
+
+      expect(buildVolume.gridSize).toEqual([20, 2]);
+      expect(sceneAddSpy).toHaveBeenCalledTimes(2);
+    });
+
+    test('setting the same sizes does not trigger an update', () => {
+      const scene = new Scene();
+      const sceneAddSpy = vi.spyOn(scene, 'add');
+      const buildVolume = new BuildVolume(10, 20, 30, undefined, scene, [10]);
+
+      buildVolume.gridSize = 10;
+
+      expect(sceneAddSpy).toHaveBeenCalledTimes(0);
+    });
+
+    test('setting it to undefined goes back to the default', () => {
+      const buildVolume = new BuildVolume(10, 20, 30, undefined, mockScene, [20, 5]);
+
+      buildVolume.gridSize = undefined;
+
+      expect(buildVolume.gridSize).toEqual([10]);
+    });
+  });
+
   describe('.smallGrid', () => {
+    test('is an alias for the small size in gridSize', () => {
+      const buildVolume = new BuildVolume(10, 20, 30, true, mockScene);
+      expect(buildVolume.gridSize).toEqual([10, 1]);
+
+      buildVolume.smallGrid = false;
+      expect(buildVolume.gridSize).toEqual([10]);
+
+      buildVolume.gridSize = [20];
+      buildVolume.smallGrid = true;
+      expect(buildVolume.gridSize).toEqual([20, 1]);
+    });
+
     test('changing the value triggers an update', () => {
       const scene = new Scene();
       const sceneAddSpy = vi.spyOn(scene, 'add');

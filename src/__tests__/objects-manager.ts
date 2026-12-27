@@ -1028,6 +1028,12 @@ describe('ObjectsManager', () => {
       expect(scene.children.filter((child) => child.name === 'BuildVolume')).toHaveLength(1);
     });
 
+    test('setBuildVolume passes the grid sizes on', () => {
+      objectsManager.setBuildVolume({ x: 100, y: 120, z: 50, gridSize: [20, 5] });
+
+      expect(objectsManager.buildVolume?.gridSize).toEqual([20, 5]);
+    });
+
     test('setBuildVolume without dimensions removes the volume', () => {
       objectsManager.setBuildVolume(dimensions);
 
