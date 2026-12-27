@@ -140,7 +140,7 @@ export const app = (window.app = createApp({
         preview.sceneManager.backgroundColor = settings.value.backgroundColor;
 
         if (preview.sceneManager.buildVolume && settings.value.drawBuildVolume) {
-          preview.sceneManager.buildVolume.smallGrid = settings.value.buildVolume.smallGrid;
+          preview.sceneManager.buildVolume.gridSize = settings.value.buildVolume.gridSize;
           preview.sceneManager.buildVolume.x = +settings.value.buildVolume.x;
           preview.sceneManager.buildVolume.y = +settings.value.buildVolume.y;
           preview.sceneManager.buildVolume.z = +settings.value.buildVolume.z;
@@ -151,7 +151,7 @@ export const app = (window.app = createApp({
             x: +settings.value.buildVolume.x,
             y: +settings.value.buildVolume.y,
             z: +settings.value.buildVolume.z,
-            smallGrid: settings.value.buildVolume.smallGrid
+            gridSize: settings.value.buildVolume.gridSize
           };
         } else if (preview.sceneManager.buildVolume && !settings.value.drawBuildVolume) {
           preview.sceneManager.buildVolume = undefined;

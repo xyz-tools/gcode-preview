@@ -4,7 +4,7 @@ export const defaultSettings = {
     x: 180,
     y: 180,
     z: 180,
-    smallGrid: false
+    gridSize: [10]
   },
   initialCameraPosition: [-200, 232, 200], // resembles the angle of thumbnail
   lineHeight: 0.2,
