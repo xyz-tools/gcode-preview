@@ -4,6 +4,19 @@ import { LineBox } from './helpers/line-box';
 import { type Disposable } from './helpers/three-utils';
 
 /**
+ * Spacing in mm between the lines of the build plate grid: `[large, small]`.
+ * A single number, or an array without `small`, draws the large grid only.
+ * A size that isn't a positive, finite number draws no grid.
+ */
+export type GridSize = number | readonly [large: number, small?: number];
+
+const DEFAULT_LARGE_GRID = 10;
+const DEFAULT_SMALL_GRID = 1;
+
+/** Sizes that can't be drawn become 0; stepping by one of them would never reach the edge of the plate */
+const drawableSize = (size: number): number => (Number.isFinite(size) && size > 0 ? size : 0);
+
+/**
  * The dimensions a caller supplies to describe a build volume
  * @interface
  */
@@ -14,7 +27,12 @@ export type BuildVolumeDef = {
   y: number;
   /** Height of the build volume in mm */
   z: number;
-  /** Whether the finer secondary grid is drawn on the build plate. Defaults to `false`. */
+  /** Grid line spacing in mm, as `[large, small]` or just the large size. Defaults to `[10]`. */
+  gridSize?: GridSize;
+  /**
+   * Whether the finer secondary grid is drawn on the build plate. Ignored when `gridSize` is set.
+   * @deprecated Use `gridSize` instead: `[10, 1]` for `true`, `[10]` for `false`.
+   */
   smallGrid?: boolean;
 };
 
@@ -28,8 +46,10 @@ export class BuildVolume {
   private _y: number;
   /** Height of the build volume in mm */
   private _z: number;
-  /** Whether the finer secondary grid is drawn */
-  private _smallGrid = false;
+  /** Spacing of the main grid in mm, 0 when it isn't drawn */
+  private _largeGridSize = DEFAULT_LARGE_GRID;
+  /** Spacing of the finer secondary grid in mm, 0 when it isn't drawn */
+  private _smallGridSize = 0;
   /** Color used for the grid */
   private gridColor: Color = new Color(0x888888); // Default grid color
   private smallGridColor: Color = new Color(0x444444); // Default small grid color
@@ -44,20 +64,24 @@ export class BuildVolume {
    * @param z - Height in mm
    * @param smallGrid - Whether to show a small grid; `undefined` keeps the default
    * @param scene - The Three.js scene to add the build volume to
+   * @param gridSize - Grid line spacing in mm; takes precedence over `smallGrid`
    */
   constructor(
     x: number,
     y: number,
     z: number,
     smallGrid: boolean | undefined,
-    private scene: Scene
+    private scene: Scene,
+    gridSize?: GridSize
   ) {
     // Negative dimensions clamp to 0, like the setters
     this._x = Math.max(0, x);
     this._y = Math.max(0, y);
     this._z = Math.max(0, z);
-    if (smallGrid !== undefined) {
-      this._smallGrid = smallGrid;
+    if (gridSize !== undefined) {
+      this.setGridSizes(gridSize);
+    } else if (smallGrid) {
+      this._smallGridSize = DEFAULT_SMALL_GRID;
     }
   }
 
@@ -94,16 +118,34 @@ export class BuildVolume {
     }
     this.update(); // Update the build volume when z changes
   }
-  /** Whether the finer secondary grid is drawn on the build plate */
+  /** Grid line spacing in mm, as `[large, small]`, or `[large]` when there is no small grid */
+  get gridSize(): GridSize {
+    return this._smallGridSize > 0 ? [this._largeGridSize, this._smallGridSize] : [this._largeGridSize];
+  }
+  set gridSize(value: GridSize | undefined) {
+    const [large, small] = [this._largeGridSize, this._smallGridSize];
+    this.setGridSizes(value ?? DEFAULT_LARGE_GRID);
+    if (this._largeGridSize !== large || this._smallGridSize !== small) {
+      this.update(); // Update the build volume when gridSize changes
+    }
+  }
+  /**
+   * Whether the finer secondary grid is drawn on the build plate
+   * @deprecated Use `gridSize` instead.
+   */
   get smallGrid(): boolean {
-    return this._smallGrid;
+    return this._smallGridSize > 0;
   }
   set smallGrid(value: boolean | undefined) {
-    const next = value ?? false;
-    if (this._smallGrid !== next) {
-      this._smallGrid = next;
-      this.update(); // Update the build volume when smallGrid changes
+    if (this.smallGrid !== (value ?? false)) {
+      this.gridSize = value ? [this._largeGridSize, DEFAULT_SMALL_GRID] : [this._largeGridSize];
     }
+  }
+
+  private setGridSizes(value: GridSize): void {
+    const [large, small = 0] = typeof value === 'number' ? [value] : value;
+    this._largeGridSize = drawableSize(large);
+    this._smallGridSize = drawableSize(small);
   }
 
   /**
@@ -173,10 +215,12 @@ export class BuildVolume {
     const group = new Group();
     group.name = 'BuildVolume';
     group.add(this.createLineBox());
-    if (this.smallGrid) {
-      group.add(this.createGrid(1, this.smallGridColor)); // Darker grid for better visibility
+    if (this._smallGridSize > 0) {
+      group.add(this.createGrid(this._smallGridSize, this.smallGridColor)); // Darker grid for better visibility
     }
-    group.add(this.createGrid(10, this.gridColor));
+    if (this._largeGridSize > 0) {
+      group.add(this.createGrid(this._largeGridSize, this.gridColor));
+    }
     group.add(this.createAxes());
 
     return group;

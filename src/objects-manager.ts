@@ -247,7 +247,7 @@ export class ObjectsManager {
     this.buildVolume = undefined;
     if (!value) return;
 
-    this.buildVolume = new BuildVolume(value.x, value.y, value.z, value.smallGrid, this.scene);
+    this.buildVolume = new BuildVolume(value.x, value.y, value.z, value.smallGrid, this.scene, value.gridSize);
     this.buildVolume.update();
   }
 
