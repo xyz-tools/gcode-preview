@@ -92,8 +92,11 @@ export class ObjectsManager {
   private renderedPaths = new Set<Path>();
   /** Scene objects drawn by the current top-layer/last-segment highlight */
   private highlightObjects: Object3D[] = [];
-  /** Paths the current highlight drew or claimed, to unclaim on revert */
-  private highlightedPaths: Path[] = [];
+  private highlightDisposables: Disposable[] = [];
+  private highlightedPaths = new Set<Path>();
+  /** Only highlighted jobs need to look up a tube already in a tool batch. */
+  trackTubeInstances = false;
+  private tubeInstances = new Map<Path, { mesh: BatchedMesh; id: number }>();
   private onRebuildNeeded?: RebuildRequest;
   private rebuildTimeout?: ReturnType<typeof setTimeout>;
   /** Current layer range, kept so materials created later start out clipped correctly */
@@ -400,67 +403,48 @@ export class ObjectsManager {
     this.extrusionsGroup.add(tubes);
   }
 
-  /**
-   * Draws `paths` in a single `color` with a dedicated material, independent of
-   * the per-tool colors, and records them as rendered.
-   * @remarks
-   * Used for highlight overlays — the top layer and the last segment — that must
-   * win over the tool color. Because the material is not the cached per-tool one,
-   * recoloring a tool later leaves the highlight untouched. The object is tagged
-   * so {@link setExtrusionColor} skips it for the same reason.
-   */
-  renderExtrusionsInColor(paths: Path[], color: Color): void {
-    const unrenderedPaths = this.takeUnrendered(paths);
-    if (unrenderedPaths.length === 0) return;
+  /** A slider move must not reveal a path still held back by a stream or animation. */
+  hasRendered(path: Path): boolean {
+    return this.renderedPaths.has(path) || this.highlightedPaths.has(path);
+  }
 
+  /** Draws the highlight independently of any existing tool batch for these paths. */
+  renderExtrusionsInColor(paths: Path[], color: Color): void {
+    const fresh = paths.filter((path) => !this.highlightedPaths.has(path));
+    if (fresh.length === 0) return;
+
+    this.claimPaths(fresh);
     const object = this.renderTubes
-      ? this.renderPathsAsTubes(unrenderedPaths, this.createHighlightMaterial(color))
-      : // highlights draw in their exact color and must win, so never gradient them
-        this.renderPathsAsLines(unrenderedPaths, color, false);
+      ? this.renderPathsAsTubes(fresh, this.createHighlightMaterial(color), this.highlightDisposables)
+      : this.renderPathsAsLines(fresh, color, false, this.highlightDisposables);
+    // Lines have identical endpoints even when split. Draw after the tool lines
+    // so equal-depth fragments win, without drawing through nearer geometry.
+    object.renderOrder = 1;
     object.userData.highlight = true;
     this.extrusionsGroup.add(object);
-    // tracked so revertHighlight can undo exactly this draw later
     this.highlightObjects.push(object);
-    this.highlightedPaths.push(...unrenderedPaths);
   }
 
-  /**
-   * Removes the currently drawn highlight and forgets that its paths were
-   * rendered, so the next render call redraws them in their normal color.
-   * @remarks
-   * Used to move a live top-layer/last-segment highlight forward as newer
-   * layers or segments arrive, without leaving stale highlighted geometry
-   * behind on the layer or path it has moved past. Only what the highlight
-   * itself drew or claimed is unclaimed — paths the per-tool batches drew
-   * stay rendered, so they are not drawn a second time. The overlay's own
-   * geometry and material are disposed; the per-path source geometries they
-   * were built from are left for the next full {@link reset} — the paths get
-   * redrawn through the normal path, which builds its own fresh geometry
-   * anyway.
-   */
+  /** Drops only transient resources and restores any covered tube instances. */
   revertHighlight(): void {
-    this.highlightObjects.forEach((object) => {
-      object.removeFromParent();
-      const disposable = object as unknown as Partial<Disposable>;
-      this.disposables = this.disposables.filter((d) => d !== (disposable as Disposable));
-      disposable.dispose?.();
-    });
+    this.highlightObjects.forEach((object) => object.removeFromParent());
     this.highlightObjects = [];
-    this.highlightedPaths.forEach((path) => this.renderedPaths.delete(path));
-    this.highlightedPaths = [];
+    this.highlightDisposables.forEach((d) => d.dispose());
+    this.highlightDisposables = [];
+    this.highlightedPaths.forEach((path) => {
+      const instance = this.tubeInstances.get(path);
+      if (instance) instance.mesh.setVisibleAt(instance.id, true);
+    });
+    this.highlightedPaths.clear();
   }
 
-  /**
-   * Records paths as rendered without drawing them, so later batches skip them.
-   * @remarks
-   * Used when a highlight redraws part of a path — its final segment in its own
-   * color — so the per-tool batch does not also draw the original whole path.
-   * The claim is part of the current highlight and is undone by
-   * {@link revertHighlight}.
-   */
+  /** A split tube has different corner normals, so its intact copy must not show through. */
   claimPaths(paths: Path[]) {
-    paths.forEach((path) => this.renderedPaths.add(path));
-    this.highlightedPaths.push(...paths);
+    paths.forEach((path) => {
+      this.highlightedPaths.add(path);
+      const instance = this.tubeInstances.get(path);
+      if (instance) instance.mesh.setVisibleAt(instance.id, false);
+    });
   }
 
   /**
@@ -471,15 +455,14 @@ export class ObjectsManager {
    * line dimensions). Cheap property changes should mutate in place instead.
    */
   reset() {
+    this.revertHighlight();
+    this.tubeInstances.clear();
     this.disposables.forEach((d) => d.dispose());
     this.disposables = [];
     this.materials = [];
     this.renderedPaths.clear();
     this.extrusionsGroup.clear();
     this.travelMovesGroup.clear();
-    // the groups and disposables above already dropped the highlight overlay
-    this.highlightObjects = [];
-    this.highlightedPaths = [];
   }
 
   /**
@@ -489,7 +472,7 @@ export class ObjectsManager {
    * slices; this keeps each path to exactly one draw.
    */
   private takeUnrendered(paths: Path[]): Path[] {
-    const unrendered = paths.filter((p) => !this.renderedPaths.has(p));
+    const unrendered = paths.filter((p) => !this.hasRendered(p));
     unrendered.forEach((p) => this.renderedPaths.add(p));
     return unrendered;
   }
@@ -554,8 +537,7 @@ export class ObjectsManager {
     this.buildVolume?.dispose();
     this.buildVolume = undefined;
     this.disposeBoundingBox();
-    this.disposables.forEach((d) => d.dispose());
-    this.disposables = [];
+    this.reset();
   }
 
   updateClippingPlanes(minZ?: number, maxZ?: number) {
@@ -566,7 +548,12 @@ export class ObjectsManager {
     this.updateLineClipping();
   }
 
-  private renderPathsAsLines(paths: Path[], color: Color, gradient: boolean): LineSegments2 {
+  private renderPathsAsLines(
+    paths: Path[],
+    color: Color,
+    gradient: boolean,
+    resources = this.disposables
+  ): LineSegments2 {
     const material = new LineMaterial({
       color: Number(color.getHex()),
       linewidth: this.lineWidth,
@@ -578,8 +565,7 @@ export class ObjectsManager {
 
     const geometry = new LineSegmentsGeometry().setPositions(this.packLineVertices(paths));
     if (gradient) geometry.setColors(this.packLineColors(paths));
-    this.disposables.push(material);
-    this.disposables.push(geometry);
+    resources.push(material, geometry);
     return new LineSegments2(geometry, material);
   }
 
@@ -699,7 +685,7 @@ export class ObjectsManager {
     );
     if (this.clipMinZ !== undefined) material.uniforms.clipMinY.value = this.clipMinZ;
     if (this.clipMaxZ !== undefined) material.uniforms.clipMaxY.value = this.clipMaxZ;
-    this.disposables.push(material);
+    this.highlightDisposables.push(material);
     return material;
   }
 
@@ -707,9 +693,11 @@ export class ObjectsManager {
    * Renders paths as 3D tubes
    * @param paths - Array of paths to render
    * @param material - Shader material shared by the batched tubes
+   * @param resources - Lifetime owner: the tool batches or the transient highlight
    */
-  private renderPathsAsTubes(paths: Path[], material: ShaderMaterial): BatchedMesh {
+  private renderPathsAsTubes(paths: Path[], material: ShaderMaterial, resources = this.disposables): BatchedMesh {
     const geometries: BufferGeometry[] = [];
+    const indexed: Path[] | undefined = this.trackTubeInstances && resources === this.disposables ? [] : undefined;
 
     paths.forEach((path) => {
       const geometry = path.geometry({
@@ -719,30 +707,39 @@ export class ObjectsManager {
 
       if (!geometry) return;
 
-      this.disposables.push(geometry);
+      resources.push(geometry);
       geometries.push(geometry);
+      indexed?.push(path);
     });
 
-    return this.createBatchMesh(geometries, material);
+    return this.createBatchMesh(geometries, material, resources, indexed);
   }
 
   /**
    * Creates a batched mesh from multiple geometries sharing the same material
    * @param geometries - Array of geometries to batch
    * @param material - Material to use for the batched mesh
+   * @param resources - Lifetime owner of the batch
+   * @param indexed - Paths that produced geometry, in batch order, when highlights can move
    * @returns Batched mesh instance
    */
-  private createBatchMesh(geometries: BufferGeometry[], material: Material): BatchedMesh {
+  private createBatchMesh(
+    geometries: BufferGeometry[],
+    material: Material,
+    resources: Disposable[],
+    indexed?: Path[]
+  ): BatchedMesh {
     const maxVertexCount = geometries.reduce((acc, geometry) => geometry.attributes.position.count * 3 + acc, 0);
 
     const batchedMesh = new BatchedMesh(geometries.length, maxVertexCount, undefined, material);
-    this.disposables.push(batchedMesh);
+    resources.push(batchedMesh);
 
-    geometries.forEach((geometry) => {
+    geometries.forEach((geometry, i) => {
       const geometryId = batchedMesh.addGeometry(geometry);
       // NOTE: for older versions of three.js, addInstance is not available
       // This allow webgl1 browsers to use the batched mesh
-      batchedMesh.addInstance?.(geometryId);
+      const id = batchedMesh.addInstance?.(geometryId) ?? geometryId;
+      if (indexed) this.tubeInstances.set(indexed[i], { mesh: batchedMesh, id });
     });
 
     return batchedMesh;
@@ -792,9 +789,13 @@ export class ObjectsManager {
    */
 
   private updateClippingPlanesForShaderMaterials(minZ?: number, maxZ?: number) {
-    this.materials.forEach((material) => {
+    const update = (material: ShaderMaterial) => {
       material.uniforms.clipMinY.value = minZ ?? -Infinity;
       material.uniforms.clipMaxY.value = maxZ ?? Infinity;
+    };
+    this.materials.forEach(update);
+    this.highlightObjects.forEach((object) => {
+      if (object instanceof BatchedMesh) update(object.material as ShaderMaterial);
     });
   }
 
