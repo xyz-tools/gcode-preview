@@ -105,6 +105,52 @@ After construction, most rendering properties live on the scene manager and can
 be changed at runtime, e.g. `preview.sceneManager.renderTubes = true`, followed
 by a re-render.
 
+### Lifecycle
+
+A preview holds WebGL resources and an animation loop, so a page or a
+framework component that creates one should also clean it up.
+
+- `preview.dispose()` stops the animation loop and releases the renderer, the
+  controls and the scene's geometry. Call it when the canvas goes away, such as
+  on unmount. Don't use the preview afterwards: reading `preview.sceneManager`
+  after `dispose()` builds a new scene manager on the same canvas.
+- `preview.sceneManager.resize()` matches the camera and the drawing buffer to
+  the canvas's current size. The library doesn't watch the canvas, so call it
+  whenever its size changes, for example from a `ResizeObserver` on the canvas.
+- `preview.clear()` resets the parser, the job and the scene, ready for a new
+  file on the same canvas.
+- `preview.onJobUpdated = (job) => { ... }` runs each time parsed commands are
+  added to the job, and `preview.onStreamEnd = () => { ... }` runs once a
+  streamed file has been read to the end. Each holds a single function:
+  assigning one replaces the previous one, so wrap several listeners in one
+  function.
+- `preview.sceneManager.startLayer` and `endLayer` (1-based) limit which layers
+  are drawn, and `preview.sceneManager.singleLayerMode = true` shows only the
+  `endLayer` layer (the top layer when `endLayer` is unset).
+
+A framework-agnostic mount and unmount:
+
+```js
+import { GCodePreview } from 'gcode-preview';
+
+export function mountPreview(canvas, gcode) {
+  const preview = new GCodePreview({ canvas });
+  preview.processGCode(gcode);
+
+  const observer = new ResizeObserver(() => preview.sceneManager.resize());
+  observer.observe(canvas);
+
+  // call on unmount
+  return () => {
+    observer.disconnect();
+    preview.dispose();
+  };
+}
+```
+
+To load another file into a mounted preview, call `preview.clear()` and then
+`preview.processGCode(newGcode)`.
+
 ### API Docs
 Check the full API documentation at https://gcode-preview.web.app/docs
 
